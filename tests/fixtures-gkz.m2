@@ -150,6 +150,23 @@ gkzCases = {
         "lattices" => {new HashTable from {"label" => {"0", "1/2"}, "U" => {1}, "simplex_count" => 1, "e" => 0, "good_faces" => {{}}, "profile" => {1}, "euler_koszul_ranks" => {1}}}
     },
     new HashTable from {
+        "id" => "gkz-line-inconsistent-swapped",
+        "A" => {{2, 2}, {1, 1}},
+        "beta" => {"3", "1"},
+        "w" => {"1", "0"},
+        "status" => "ok",
+        "consistent" => false,
+        "rank" => 1,
+        "normalized_volume" => 1,
+        "facets" => {{1}},
+        "logarithmic_profile" => {0, 0},
+        "holonomic_rank" => 0,
+        "rank_jump" => 0,
+        "euler_koszul_ranks" => {0, 0},
+        "logarithm_free_dimension" => 0,
+        "lattices" => {}
+    },
+    new HashTable from {
         "id" => "gkz-line-inconsistent",
         "A" => {{1, 1}, {2, 2}},
         "beta" => {"1", "3"},
@@ -161,7 +178,7 @@ gkzCases = {
         "facets" => {{1}},
         "logarithmic_profile" => {0, 0},
         "holonomic_rank" => 0,
-        "rank_jump" => -1,
+        "rank_jump" => 0,
         "euler_koszul_ranks" => {0, 0},
         "logarithm_free_dimension" => 0,
         "lattices" => {}
@@ -305,6 +322,23 @@ gkzCases = {
         "beta" => {"0"},
         "w" => {"0", "0"},
         "status" => "invalid"
+    },
+    new HashTable from {
+        "id" => "gkz-segment-inconsistent",
+        "A" => {{1, 1, 1}, {0, 1, 2}, {2, 2, 2}},
+        "beta" => {"0", "0", "1"},
+        "w" => {"1", "0", "1"},
+        "status" => "ok",
+        "consistent" => false,
+        "rank" => 2,
+        "normalized_volume" => 2,
+        "facets" => {{0, 1}, {1, 2}},
+        "logarithmic_profile" => {0, 0, 0},
+        "holonomic_rank" => 0,
+        "rank_jump" => 0,
+        "euler_koszul_ranks" => {0, 0, 0},
+        "logarithm_free_dimension" => 0,
+        "lattices" => {}
     },
     new HashTable from {
         "id" => "gkz-simplex-plane",

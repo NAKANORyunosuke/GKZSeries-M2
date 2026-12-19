@@ -68,8 +68,8 @@ The computation follows [HG].
 
 References
 
-- [HG] R. Nakano, *Logarithmic series solutions and rank jumps of homogeneous A-hypergeometric systems*, GKZSeries-papers, tag v1, https://github.com/NAKANORyunosuke/GKZSeries-papers.
-- [VK] R. Nakano, *Variation of the columns in the Koszul complexes for logarithmic series solutions of homogeneous A-hypergeometric systems*, GKZSeries-papers, tag v1.
+- [HG] R. Nakano, *Logarithmic series solutions and rank jumps of homogeneous A-hypergeometric systems*, GKZSeries-papers, tag v1 (commit 007bdc8), https://github.com/NAKANORyunosuke/GKZSeries-papers/tree/007bdc8e6fc882da8b592709bda2360a47fe681d.
+- [VK] R. Nakano, *Variation of the columns in the Koszul complexes for logarithmic series solutions of homogeneous A-hypergeometric systems*, GKZSeries-papers, tag v1 (commit 007bdc8).
 - [SST] M. Saito, B. Sturmfels and N. Takayama, *Gröbner Deformations of Hypergeometric Differential Equations*, Springer, 2000.
 - [St] B. Sturmfels, *Gröbner Bases and Convex Polytopes*, American Mathematical Society, 1996.
 - [Ok] G. Okuyama, *Finite directional coefficient modules over Euler fibers of A-hypergeometric systems*, preprint, arXiv:2609.02449v3.
@@ -78,14 +78,25 @@ References
 
 - `A` is an integer matrix. Its rows may be dependent; the package keeps a maximal set of independent
   rows, and the Euler equations must be consistent for the lattices to exist (otherwise
-  `is_consistent` is false and the space of solutions is zero).
+  `isConsistent G` is false and the space of solutions is zero).
+  For inconsistent Euler equations, the Euler operators of all rows generate the unit ideal:
+  `fakeIndicialIdeal G` is `{1}`, the fake exponents, the unrealized fake exponents, the actual
+  exponents, the series basis and `latticeContributions G` are empty, the profiles are zero,
+  `gkzRank G` and `rankJump G` are 0, and `normalizedVolume G` is unchanged. The standard pairs do not
+  depend on `β`. The rank jump `gkzRank G - normalizedVolume G` is used for consistent systems only,
+  where a negative value is an internal check failure; the identities with the sum of the excesses and the
+  alternating sum of the higher Euler–Koszul ranks are checked there. These results do not depend on the
+  order of the rows.
 - The row space of `A` contains `(1, …, 1)` (homogeneity). Otherwise the input is refused as
   unsupported.
 - `β` and `w` are exact rational numbers, given as integers, rationals or strings such as `"-3/4"`.
   Floating-point numbers are refused. Symbolic parameters are not supported.
 - `w` must be generic: `in_w(I_A)` must be a monomial ideal for the convention that the initial term is
   the term of largest weight. Otherwise the input is refused; the package never perturbs `w`.
-- Indices of columns, faces, lattices and degrees start at 0.
+- Indices of columns, faces, lattices and degrees are integers starting at 0.
+- Weight bounds for truncation and substitution must be nonnegative exact rationals.
+  A box uses exact rational corners. The enumeration intersects each stratum with the box
+  before computing coefficients.
 - Three kinds of stops are distinguished: invalid input, unsupported input and a resource limit. A
   resource limit never means that a space is zero.
 - For the relative face module, the projected columns must have full row rank, the columns of every
@@ -98,7 +109,8 @@ References
 |---|---|
 | Relative face module | `relativeFaceModule(columns, goodFaces, NVertices => n)` |
 | `e`, good faces, births, minimal good faces | `nforms`, `goodFaces`, `faceBirths`, `minimalGoodFaces` |
-| `c_p(s,t;D)` | `intervalHomology(N, s, t, p, D, Backend => "direct")` (also `"link"`, `"cycles"`) |
+| `c_p(s,t;D)` | `intervalHomology(N, s, t, p, D, Backend => "support")` (also `"direct"`, `"link"`, `"cycles"`) |
+| Number of independent cycles of the `"cycles"` backend | `cycleCount(N, s, t, p, D)` |
 | All nonzero `c_p(s,t;D)`, `h_r(D)` | `intervalHomologyTable N`, `quotientDimensions N` |
 | `P(t)`, `C_q`, logarithm-free solutions, `P(1)` | `logarithmicProfile`, `cumulativeDimensions`, `logarithmFreeDimension`, `solutionDimension` |
 | Koszul homology and its sums | `koszulDimensions`, `eulerKoszulRanks` |
@@ -150,7 +162,10 @@ The three implementations share the mathematical specification but not code; whe
 | Semigroup membership | Integer programming with Gröbner bases (Conti–Traverso), without faces of the cone |
 | Lattice points of strata | `latticePoints` of the package `Polyhedra` |
 | Koszul homology `c_p(s,t;D)` | Hilbert functions of `HH_p` of `koszul` tensored with the subquotient `N_t/N_s` |
-| Coefficient spaces `M_D` and standard pairs | Normal forms and `basis`; built-in `standardPairs` |
+| Coefficient spaces `M_D` | Degree by degree: the candidates `s_j b` (`b` in the basis of the previous degree) and the generators `s^F` of the minimal good faces are reduced by the Gröbner basis of the presentation of `M` with one generator for each minimal good face (`coker` and `basis`); the greedy choice is `columnRankProfile`; the multiplication matrices give the dual coordinates of any monomial |
+| Leading coefficient spaces | Hilbert functions of quotient rings for the dimensions; the basis is chosen in the coordinates of `M_D` modulo `A_{a-1}`, scanning only the candidates `s_j b` (`b` chosen in the previous degree) and `s^{I∪F}` (`I` in the group and `F` a minimal good face with `D` elements in `I∪F`) |
+| Standard pairs | Built-in `standardPairs` |
+| Jump ideals of a column variation | Smith form with gcd and lcm normalization in one variable, minors in several variables |
 | Minimal free resolution for the jump ideals | `pushForward` and `res` |
 | Cohen–Macaulay test | Auslander–Buchsbaum formula |
 | `link` backend | Cohomology of the total complex of the double complex of relative links |
@@ -176,8 +191,8 @@ mathematical specification and use different principles where possible, is used 
 and never as the only evidence.
 
 - Shared test cases: 43 relative face modules (expected values from hand computation, [VK] Example 6.1 and
-  the reference implementation), 22 GKZ systems with `d ≤ 3` and `n ≤ 4` (hand computation and examples of [HG]),
-  8 series cases (hand computation; the binomial series and the Γ-series of the conic, of the Gauss system and
+  the reference implementation), 24 GKZ systems with `d ≤ 3` and `n ≤ 4` (hand computation and examples of [HG]),
+  12 series cases (hand computation; the binomial series and the Γ-series of the conic, of the Gauss system and
   of the Appell `F_1` system from the literature), 2 structure cases and 3 cases of the jump ideals of a column
   variation.
 - Lattice indices of the facets, the facets giving each lattice, the fake indicial ideal (the fake exponents
@@ -191,6 +206,9 @@ and never as the only evidence.
   data against initial forms of the series; invariance under row operations, column permutations and
   changes of `w` within the same chamber; the formulas of [HG] §5.3 against direct computation at 7841
   nearby parameters; and the jump ideals pointwise.
+- At relative weight 1 the coefficient rows have rank 2600 and 472 are empty. Extending 489
+  series to the largest minimum weight of a stratum in their lattice gives rank 3081 over the
+  rationals. Each extension agrees with the original truncation on restriction.
 - Each test suite also checks internal identities between ranks, profiles, Koszul homology and the
   spectral sequence of the filtration.
 
@@ -214,44 +232,47 @@ Times in seconds on the inputs below (the conic, the quartic with a rank jump, t
 
 | input | construction | coefficient modules | log degrees | series basis | spectral sequence | total |
 |---|---|---|---|---|---|---|
-| conic-resonant | 0.015 | 0.245 | 0.014 | 0.000 | 0.081 | 0.355 |
-| quartic-jump | 0.022 | 0.639 | 0.016 | 0.000 | 0.088 | 0.765 |
-| gauss-resonant | 0.089 | 0.333 | 0.088 | 0.000 | 0.163 | 0.673 |
-| plane-five | 0.119 | 0.739 | 0.103 | 0.000 | 0.186 | 1.146 |
-| appell-f1 | 0.209 | 1.530 | 0.119 | 0.000 | 0.191 | 2.049 |
-| lauricella-fd3 | 0.526 | 2.527 | 0.106 | 0.000 | 0.535 | 3.695 |
-| octagon | 0.398 | 59.815 | 0.311 | 0.001 | 0.122 | 60.646 |
+| conic-resonant | 0.016 | 0.164 | 0.004 | 0.000 | 0.001 | 0.184 |
+| quartic-jump | 0.091 | 0.265 | 0.003 | 0.000 | 0.067 | 0.426 |
+| gauss-resonant | 0.091 | 0.168 | 0.081 | 0.000 | 0.002 | 0.342 |
+| plane-five | 0.123 | 0.253 | 0.009 | 0.000 | 0.002 | 0.388 |
+| appell-f1 | 0.290 | 0.295 | 0.155 | 0.000 | 0.004 | 0.744 |
+| lauricella-fd3 | 0.536 | 1.265 | 0.810 | 0.000 | 0.009 | 2.622 |
+| octagon | 0.496 | 3.670 | 0.021 | 0.001 | 0.006 | 4.194 |
 
 ### Backends for the interval homology `c_p(s,t;D)`
 
 
-All cells `(s,t,p,D)` of every relative face module of the input, on fresh modules (no shared caches). The cycles column omits the cells beyond the cycle limit.
+All cells `(s,t,p,D)` of every relative face module of the input, on fresh modules (no shared caches). The cycles column omits the cells beyond the cycle limit; the number of cycles is computed before the timing, on another module.
 | input | language | cells | direct | link | cycles (cells) |
 |---|---|---|---|---|---|
-| conic-resonant | Macaulay2 | 37 | 0.092 | 0.004 | 0.242 (37) |
-| quartic-jump | Macaulay2 | 38 | 0.166 | 0.005 | 0.221 (38) |
-| gauss-resonant | Macaulay2 | 100 | 0.253 | 0.083 | 1.110 (100) |
-| plane-five | Macaulay2 | 109 | 0.343 | 0.089 | 13.781 (97) |
-| appell-f1 | Macaulay2 | 225 | 0.237 | 0.231 | 1.297 (185) |
-| lauricella-fd3 | Macaulay2 | 441 | 0.633 | 3.000 | 7.581 (375) |
-| octagon | Macaulay2 | 247 | 0.361 | 0.036 | 7.543 (247) |
+| conic-resonant | Macaulay2 | 37 | 0.095 | 0.003 | 0.030 (37) |
+| quartic-jump | Macaulay2 | 38 | 0.034 | 0.005 | 0.124 (38) |
+| gauss-resonant | Macaulay2 | 100 | 0.136 | 0.022 | 0.493 (100) |
+| plane-five | Macaulay2 | 109 | 0.171 | 0.021 | 0.704 (97) |
+| appell-f1 | Macaulay2 | 225 | 0.252 | 0.376 | 1.628 (185) |
+| lauricella-fd3 | Macaulay2 | 441 | 0.752 | 3.432 | 7.245 (375) |
+| octagon | Macaulay2 | 247 | 0.479 | 0.150 | 1.121 (247) |
 
 ## 10. Limitations
 
 - Only rational parameters are supported.
 - All computations are exact; the cost grows quickly with `n`, with the volume and with the number of
-  good faces. The `cycles` backend refuses cycle graphs with more than 14 independent cycles, and the
-  ideals of minors of a column variation are limited to 200000 minors.
+  good faces. The `cycles` backend refuses cycle graphs with more than 14 independent cycles.
+- Enumeration for a column variation is limited to 200000 candidate minors per ideal,
+  including the splitting condition for each maximal face. For the differential in one variable,
+  products of monic Smith factors give the determinantal ideals without enumerating minors.
 - The hand-computed test cases of GKZ systems are small (`d ≤ 3`, `n ≤ 4`); larger systems are covered
   by the sweep only.
 - Truncated substitution checks a series only up to the chosen weight.
+- The monomial order uses primitive weights and can subtract a vector in the row space of `A`. This preserves comparisons within each fiber. Series cuts use the original weight. The chosen weights and Laurent exponents must be below `2^30`. Weighted degrees must be below `2^31`, including in intermediate calculations. A large weighted calculation may therefore reach a resource limit even when its input monomials fit.
 
 ## 11. Citation information
 
 Please cite the papers and the package.
 
-- [HG] R. Nakano, *Logarithmic series solutions and rank jumps of homogeneous A-hypergeometric systems*, GKZSeries-papers, tag v1, https://github.com/NAKANORyunosuke/GKZSeries-papers.
-- [VK] R. Nakano, *Variation of the columns in the Koszul complexes for logarithmic series solutions of homogeneous A-hypergeometric systems*, GKZSeries-papers, tag v1.
+- [HG] R. Nakano, *Logarithmic series solutions and rank jumps of homogeneous A-hypergeometric systems*, GKZSeries-papers, tag v1 (commit 007bdc8), https://github.com/NAKANORyunosuke/GKZSeries-papers/tree/007bdc8e6fc882da8b592709bda2360a47fe681d.
+- [VK] R. Nakano, *Variation of the columns in the Koszul complexes for logarithmic series solutions of homogeneous A-hypergeometric systems*, GKZSeries-papers, tag v1 (commit 007bdc8).
 
 ```bibtex
 @misc{GKZSeries,

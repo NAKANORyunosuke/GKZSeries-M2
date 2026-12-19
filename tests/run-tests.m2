@@ -48,8 +48,9 @@ scan(relativeFaceCases, c -> (
     for s from -1 to e do for t from s + 1 to e do for D from 0 to e do for p from 0 to D do (
         w := if want#?(s, t, p, D) then want#(s, t, p, D) else 0;
         expect(id | " link " | toString(s, t, p, D), intervalHomology(N, s, t, p, D, Backend => "link"), w);
-        cyc := try intervalHomology(N, s, t, p, D, Backend => "cycles") else w;
-        expect(id | " cycles " | toString(s, t, p, D), cyc, w));
+        expect(id | " direct " | toString(s, t, p, D), intervalHomology(N, s, t, p, D, Backend => "direct"), w);
+        if cycleCount(N, s, t, p, D) <= 14 then expect(id | " cycles " | toString(s, t, p, D), intervalHomology(N, s, t, p, D, Backend => "cycles"), w)
+        else expectError(id | " cycles limit " | toString(s, t, p, D), () -> intervalHomology(N, s, t, p, D, Backend => "cycles")));
     ss := spectralSequenceData(N, Verify => true);
     expect(id | " E1", ss#"E1", toTable(c#"E1", 3));
     expect(id | " d", ss#"differentialRanks", toTable(c#"differential_ranks", 4));
@@ -58,6 +59,11 @@ scan(relativeFaceCases, c -> (
     expect(id | " P(0)", P#0, logarithmFreeDimension N);
     expect(id | " C_q", cumulativeDimensions N, accumulate(plus, 0, P));
     for p from 0 to e + 1 do expect(id | " D=e+1", intervalHomology(N, -1, e, p, e + 1), 0);
+    supportComplex := value(GKZSeries#"private dictionary"#"supportComplex");
+    for D from 0 to e + 1 do (
+        C := supportComplex(N, D);
+        for p from 0 to C#"top" do expect(id | " support size " | toString(p, D), #(C#"births"#p), sum(select(goodFaces N, F -> #F == D - p), F -> binomial(e - #F, p)));
+        for p from 2 to C#"top" do expect(id | " support d^2 " | toString(p, D), (C#"differentials"#(p - 2)) * (C#"differentials"#(p - 1)) == 0, true));
     ))
 
 load(here | "fixtures-gkz.m2")
@@ -213,9 +219,19 @@ scan(gkzCases, c -> if c#"status" == "ok" and c#"consistent" then (
     F := fakeIndicialIdeal G;
     expect(id | " fake indicial size", #F, systemRank G + numgens initialIdeal G);
     expect(id | " fake exponents are zeros", all(toList fk, v -> all(F, f -> sub(f, matrix{v}) == 0)), true);
+    expect(id | " fake exponents on all rows", all(toList fk, v -> flatten entries(G#"inputMatrix" * transpose matrix{v}) == G#"inputBeta"), true);
     expect(id | " basis size", #seriesBasis G, gkzRank G);
     expect(id | " independence", checkBasisIndependence G, true);
     expect(id | " series checks", all(seriesBasis G, S -> first checkSeries(S, 1)), true)))
+
+scan(gkzCases, c -> if c#"status" == "ok" and not c#"consistent" then (
+    id := c#"id";
+    G := gkzSystem(c#"A", c#"beta", c#"w");
+    F := fakeIndicialIdeal G;
+    expect(id | " unit fake indicial ideal", {#F, F#0 == 1}, {1, true});
+    expect(id | " empty exponents", {fakeExponents G, unrealizedFakeExponents G, actualExponents G, canonicalBase G, seriesBasis G}, {{}, {}, {}, {}, {}});
+    expect(id | " empty contributions", latticeContributions G, {});
+    expect(id | " rank jump is zero", rankJump G, 0)))
 
 load(here | "fixtures-structure.m2")
 
@@ -277,6 +293,277 @@ scan(columnCases, c -> (
 
 
 
+scan({
+    ({{1,1,1},{0,1,2}}, {0,0}, {0,1,0}, 5, 3),
+    ({{1,1,1,1},{0,1,3,4}}, {1,2}, {1,0,10,2}, 7, 6),
+    ({{1,1,1,1},{0,1,0,1},{0,0,1,1}}, {0,0,0}, {0,0,0,1}, 12, 2),
+    ({{1,1,1,1,1},{1,2,3,1,0},{2,0,0,1,3}}, {1,-1,-1}, {0,3,7,1,5}, 10, 6),
+    ({{1,1,1,0,0,0},{0,0,0,1,1,1},{1,0,0,1,0,0},{0,1,0,0,1,0}}, {0,0,0,0}, {0,1,3,7,2,5}, 32, 6)}, c -> (
+    G := gkzSystem(c#0, c#1, c#2);
+    expect("good faces " | toString c#0, sum(G#"lattices", L -> #(L#"goodFaces")), c#3);
+    expect("feasible supports " | toString c#0, sum(leadingGroups G, g -> #(g#"supports")), c#4)))
+integralityG = gkzSystem({{1,1,1},{0,2,5}}, {1,5}, {0,1,0})
+integralityL = position(integralityG#"lattices", L -> all(L#"label", x -> denominator x == 1))
+expect("integrality example good", member({0}, (integralityG#"lattices")#integralityL#"goodFaces"), true)
+expect("integrality example infeasible", any(leadingGroups integralityG, g -> g#"lattice" == integralityL and member({0}, g#"supports")), false)
+
+signedG1 = gkzSystem({{1,1}}, {0}, {0,1})
+signedG2 = gkzSystem({{1,1},{0,1}}, {0,0}, {0,1})
+signedMember = value(GKZSeries#"private dictionary"#"signedSemigroupMember")
+scan({(signedG1, {{1}, {-1}}, {5}, true), (signedG1, {{2}, {-2}}, {3}, false), (signedG1, {{2}, {-2}}, {-4}, true),
+    (signedG2, {{2, 0}, {0, 1}}, {1, 0}, false), (signedG2, {{1, 1}}, {2, 2}, true), (signedG2, {{1, 1}}, {2, 1}, false), (signedG2, {{1, 1}}, {-1, -1}, false),
+    (signedG2, {{1, 0}, {-1, 0}, {0, 1}}, {-3, 2}, true), (signedG2, {{1, 0}, {-1, 0}, {0, 1}}, {0, -1}, false),
+    (signedG2, {{2, 1}, {0, 1}, {-2, -1}}, {0, 3}, true), (signedG2, {{2, 1}, {0, 1}, {-2, -1}}, {1, 3}, false),
+    (signedG2, {}, {0, 0}, true), (signedG2, {}, {0, 1}, false)}, c -> expect("signed semigroup " | toString c#1 | " " | toString c#2, signedMember(c#0, c#1, c#2), c#3))
+semigroupMemberPrivate = value(GKZSeries#"private dictionary"#"semigroupMember")
+zeroG = gkzSystem({{1,1,1,1},{0,1,3,4}}, {1,2}, {1,0,10,2})
+zeroKeys = select(keys zeroG#"cache", k -> instance(k, Sequence) and #k > 0 and member(k#0, {"semigroup", "signed semigroup"}))
+expect("zero right-hand side without elimination", (signedMember(zeroG, {{1,0},{0,1},{-1,-1}}, {0,0}), semigroupMemberPrivate(zeroG, {1}, {0,0}),
+    select(keys zeroG#"cache", k -> instance(k, Sequence) and #k > 0 and member(k#0, {"semigroup", "signed semigroup"})) == zeroKeys), (true, true, true))
+expect("zero only before the shift", signedMember(signedG2, {{-1,0},{1,1}}, {1,0}), false)
+expect("nonzero of height zero", signedMember(signedG2, {{1,0},{-1,0},{0,1}}, {2,0}), true)
+scan({3, 7}, m -> (
+    A := apply(m + 2, i -> apply(m + 2, j -> if i == j then 1 else 0) | apply(m, j -> if i < 2 then 1 else if j == i - 2 then -1 else 0));
+    beta := {"-1/3", "-1/5"} | toList(m : "-1/2");
+    w := toList(m + 2 : 0) | toList(m : 1);
+    G := gkzSystem(A, beta, w);
+    expect("Lauricella F_C rank and basis " | toString m, (gkzRank G, #seriesBasis G), (2^m, 2^m))))
+
+big = 10^15
+scan({({{1,1,1},{0,1,2}}, {"0","0"}, {"0","1","0"}, {{{0,2},2}}, 2),
+    ({{1,1,1},{0,3,6}}, {"0","0"}, {"0","1","0"}, {{{0,2},2}}, 2),
+    ({{1,1,1},{0,1,2},{1,2,3}}, {"0","0","0"}, {"0","1","0"}, {{{0,2},2}}, 2),
+    ({{1,1,1},{0,1,2},{1,2,3}}, {"0","0","1"}, {"0","1","0"}, {{{0,2},2}}, 2),
+    ({{1,1,1},{2,0,1}}, {"0","0"}, {"0","0","1"}, {{{0,1},2}}, 2),
+    ({{1,1},{0,2}}, {"0","0"}, {"0","0"}, {{{0,1},1}}, 1),
+    ({{1,1,1},{0,big,2*big},{1,1+big,1+2*big}}, {"0","0","1"}, {"0","1","0"}, {{{0,2},2}}, 2)}, c -> (
+        G := gkzSystem(c#0, c#1, c#2);
+        expect("lattice index " | toString c#0, {simplexIndices G, normalizedVolume G}, {c#3, c#4})))
+
+productF1 = gkzSystem({{1,1,1,0,0,0},{0,0,0,1,1,1},{1,0,0,1,0,0},{0,1,0,0,1,0}}, {"0","0","0","0"}, {"0","1","3","7","2","5"})
+expect("product F1 initial ideal", sort apply(flatten entries gens initialIdeal productF1, m -> first exponents m), sort {{0,1,0,1,0,0},{0,0,1,1,0,0},{0,1,0,0,0,1}})
+productGauss = gkzSystem({{1,1,1,1},{0,1,0,1},{0,0,1,1}}, {"0","0","0"}, {"0","0","0","1"})
+expect("product Gauss toric ideal", flatten entries gens toricIdeal productGauss, {(ring toricIdeal productGauss)_0 * (ring toricIdeal productGauss)_3 - (ring toricIdeal productGauss)_1 * (ring toricIdeal productGauss)_2})
+expect("product tie in degree three", try (gkzSystem({{1,1,1,0,0,0,0,0,0},{0,0,0,1,1,1,0,0,0},{0,0,0,0,0,0,1,1,1},{1,0,0,1,0,0,1,0,0},{0,1,0,0,1,0,0,1,0}}, {"0","0","0","0","0"}, {"3","1","4","4","0","2","0","3","0"}); false) else true, true)
+
+expect("rational normal curve tie in degree two", try (gkzSystem({{1,1,1,1},{0,1,2,3}}, {"0","0"}, {"0","1","2","0"}); false) else true, true)
+curveSystem = gkzSystem({{1,1,1,1},{0,1,2,3}}, {"0","0"}, {"0","1","3","0"})
+expect("rational normal curve initial ideal", sort apply(flatten entries gens initialIdeal curveSystem, m -> first exponents m), sort {{1,0,1,0},{0,1,1,0},{0,0,2,0},{0,3,0,0}})
+expect("rational normal curve triangulation", triangulation curveSystem, {{0,3}})
+
+reuseP = gkzPreprocess({{1,1,1,1},{0,1,3,4}}, {"1","0","10","2"})
+scan({{"1","2"},{"1/2","1/3"},{"0","0"},{"1","3"}}, b -> (
+    G := gkzSystem(reuseP, b);
+    H := gkzSystem({{1,1,1,1},{0,1,3,4}}, b, {"1","0","10","2"});
+    expect("preprocessing reused for " | toString b, {triangulation G, apply(exponentLattices G, L -> {L#"label", L#"U", L#"eta", L#"goodFaces"}), gkzRank G}, {triangulation H, apply(exponentLattices H, L -> {L#"label", L#"U", L#"eta", L#"goodFaces"}), gkzRank H})))
+expect("preprocessing with a wrong beta", try (gkzSystem(reuseP, {"1","2","3"}); false) else true, true)
+reuseD = gkzPreprocess({{1,1,1},{0,1,2},{1,2,3}}, {"0","-1","0"})
+expect("preprocessing with dependent rows", {isConsistent gkzSystem(reuseD, {"1","2","3"}), isConsistent gkzSystem(reuseD, {"1","2","4"})}, {true, false})
+
+pairsOfFake = value(GKZSeries#"private dictionary"#"fakeExponentsFromPairs")
+satisfiesAllRows = G -> all(fakeExponents G, v -> flatten entries(G#"inputMatrix" * transpose matrix{v}) == G#"inputBeta")
+scan({
+    ("line", {{1,1},{2,2}}, {"1","3"}, {"1","2"}, {"1","0"}, 1),
+    ("line swapped", {{2,2},{1,1}}, {"3","1"}, {"2","1"}, {"1","0"}, 1),
+    ("segment", {{1,1,1},{0,1,2},{2,2,2}}, {"0","0","1"}, {"0","0","0"}, {"1","0","1"}, 2),
+    ("quartic", {{1,1,1,1},{0,1,3,4},{2,2,2,2}}, {"1","2","3"}, {"1","2","2"}, {"5","1","1","4"}, 4)}, c -> (
+    (name, A, b, bc, w, vol) := c;
+    id := "inconsistent " | name;
+    G := gkzSystem(A, b, w);
+    C := gkzSystem(A, bc, w);
+    d := systemRank G;
+    zero := toList(d + 1 : 0);
+    F := fakeIndicialIdeal G;
+    expect(id | " consistent", {isConsistent G, isConsistent C}, {false, true});
+    expect(id | " unit fake indicial ideal", {#F, F#0 == 1, ideal F == ideal(1_(ring F#0))}, {1, true, true});
+    expect(id | " fake exponents", fakeExponents G, {});
+    expect(id | " fake exponents from the pairs", pairsOfFake G, {});
+    expect(id | " unrealized", unrealizedFakeExponents G, {});
+    expect(id | " actual", actualExponents G, {});
+    expect(id | " base points", canonicalBase G, {});
+    expect(id | " basis", seriesBasis G, {});
+    expect(id | " groups", leadingGroups G, {});
+    expect(id | " coefficient modules", coefficientModules G, {});
+    expect(id | " lattices", exponentLattices G, {});
+    expect(id | " contributions", latticeContributions G, {});
+    expect(id | " profile", logarithmicProfile G, zero);
+    expect(id | " leading profile", leadingLogarithmicProfile G, zero);
+    expect(id | " joint profile", entries jointLogarithmicProfile G, toList(d + 1 : zero));
+    expect(id | " euler koszul", eulerKoszulRanks G, zero);
+    expect(id | " holonomic rank", gkzRank G, 0);
+    expect(id | " volume", normalizedVolume G, vol);
+    expect(id | " rank jump", rankJump G, 0);
+    expect(id | " standard pairs", standardPairs G, standardPairs C);
+    expect(id | " squarefree", (value(GKZSeries#"private dictionary"#"squarefreeInitial")) G, name != "quartic");
+    expect(id | " control fake exponents nonempty", #fakeExponents C > 0, true);
+    expect(id | " control fake exponents on all rows", satisfiesAllRows C, true);
+    expect(id | " control fake exponents from the pairs", pairsOfFake C, fakeExponents C);
+    expect(id | " control contributions", sum(latticeContributions C, x -> x#"excess"), rankJump C)))
+dependent = gkzSystem({{1,1},{2,2}}, {"1","2"}, {"1","0"})
+dependentSwapped = gkzSystem({{2,2},{1,1}}, {"2","1"}, {"1","0"})
+expect("dependent rows fake exponents", {fakeExponents dependent, fakeExponents dependentSwapped}, {{{0_QQ, 1_QQ}}, {{0_QQ, 1_QQ}}})
+expect("dependent rows actual exponents", {actualExponents dependent, actualExponents dependentSwapped}, {{{0, {0_QQ, 1_QQ}}}, {{0, {0_QQ, 1_QQ}}}})
+expect("dependent rows unrealized", {unrealizedFakeExponents dependent, unrealizedFakeExponents dependentSwapped}, {{}, {}})
+expect("dependent rows on all rows", {satisfiesAllRows dependent, satisfiesAllRows dependentSwapped}, {true, true})
+dependentIdeal = fakeIndicialIdeal dependent
+dependentSwappedIdeal = fakeIndicialIdeal dependentSwapped
+expect("dependent rows fake indicial ideal", ideal dependentIdeal == ideal apply(dependentSwappedIdeal, f -> sub(f, vars ring dependentIdeal#0)), true)
+expect("dependent rows fake indicial ideal is proper", ideal dependentIdeal == ideal(1_(ring dependentIdeal#0)), false)
+expect("dependent rows rank jump", {gkzRank dependent, rankJump dependent, rankJump dependentSwapped}, {1, 0, 0})
+expect("dependent rows contributions", apply(latticeContributions dependent, x -> {x#"lattice", x#"simplexCount", x#"excess", x#"cohenMacaulay"}), {{0, 1, 0, true}})
+expect("dependent rows contributions swapped", apply(latticeContributions dependentSwapped, x -> {x#"lattice", x#"simplexCount", x#"excess", x#"cohenMacaulay"}), {{0, 1, 0, true}})
+
+flowA = {{1,1,1,0,0,0,0,0,0},{0,0,0,1,1,1,0,0,0},{0,0,0,0,0,0,1,1,1},{1,0,0,1,0,0,1,0,0},{0,1,0,0,1,0,0,1,0},{0,0,1,0,0,1,0,0,1}}
+flowG = gkzSystem(flowA, toList(6 : 0), {0,1,1,1,0,1,1,1,0})
+seriesBasis flowG;
+expect("product recognized for the flows", flowG#"cache"#?"product", true)
+expect("flow minimal points of the stratum {0,4,8}", flowG#"cache"#"simplexLowest"#(0, {0,4,8}), {3_QQ, apply({{-1,0,1,1,-1,0,0,1,-1},{-1,1,0,0,-1,1,1,0,-1}}, v -> apply(v, x -> x_QQ))})
+flowH = gkzSystem(flowA, {1,0,0,1,0,0}, {0,1,1,1,0,1,1,1,0})
+flowK = gkzSystem(flowA, {1,0,0,1,0,0}, {0,1,1,1,0,1,1,1,0})
+remove(flowK#"cache", "product")
+seriesBasis flowH;
+seriesBasis flowK;
+expect("flow minimal points against the enumeration", sort pairs flowH#"cache"#"simplexLowest", sort pairs flowK#"cache"#"simplexLowest")
+fromFake = value(GKZSeries#"private dictionary"#"leadingSummaryFromFake")
+fromStrata = value(GKZSeries#"private dictionary"#"leadingSummaryFromStrata")
+strataBuilt = value(GKZSeries#"private dictionary"#"strataBuilt")
+fromPairs = value(GKZSeries#"private dictionary"#"fakeExponentsFromPairs")
+lauricellaA = s -> {apply(s + 1, k -> 1) | apply(s + 1, k -> 0), apply(s + 1, k -> 0) | apply(s + 1, k -> 1)} | apply(s, i -> apply(2 * s + 2, j -> if j == i or j == s + 1 + i then 1 else 0))
+fd2 = gkzSystem(lauricellaA 2, toList(4 : "0"), {"0","0","0","0","1","4"})
+zero6 = toList(6 : 0_QQ)
+expect("F_D(2) fake exponents", fakeExponents fd2, {zero6})
+expect("F_D(2) base point", canonicalBase fd2, {zero6})
+expect("F_D(2) actual exponents", actualExponents fd2, {{0, zero6}})
+expect("F_D(2) unrealized", unrealizedFakeExponents fd2, {})
+expect("F_D(2) leading profile", leadingLogarithmicProfile fd2, {1,2,0,0,0})
+expect("F_D(2) joint profile", entries jointLogarithmicProfile fd2, {{1,0,0,0,0},{0,2,0,0,0},{0,0,0,0,0},{0,0,0,0,0},{0,0,0,0,0}})
+expect("F_D(2) without strata", strataBuilt fd2, false)
+expect("F_D(2) standard pairs", #standardPairs fd2, 3)
+expect("F_D(2) fake exponents from the pairs", fromPairs fd2, {zero6})
+quinticZero = gkzSystem({{1,1,1,1,1,1},{0,1,2,3,4,5}}, {"0","0"}, {"0","1","3","7","15","31"})
+expect("quintic fake exponents", fakeExponents quinticZero, {toList(6 : 0_QQ)})
+expect("quartic fake exponents", fakeExponents base, sort apply({{-1,2,0,0},{0,0,2,-1},{0,1/2,1/2,0},{0,1,-1,1},{1,-1,1,0}}, v -> apply(v, x -> x_QQ)))
+expect("quartic jump actual exponents contain the literature", isSubset(apply({{-1,2,0,0},{0,0,2,-1}}, v -> {0, apply(v, x -> x_QQ)}), actualExponents base), true)
+scan({
+    ("ties", {{1,1,1,1,1},{0,1,5,10,11}}, {"-1","-2"}, {"10","6","5","8","8"}),
+    ("quartic jump", {{1,1,1,1},{0,1,3,4}}, {"1","2"}, {"5","1","1","4"}),
+    ("quartic coarse", {{1,1,1,1},{0,1,3,4}}, {"1","2"}, {"1","0","10","2"}),
+    ("quartic labels", {{1,1,1,1},{0,1,3,4}}, {"1/2","1/3"}, {"5","1","1","4"}),
+    ("repeated column", {{1,1,1},{0,0,1}}, {"1/2","1/3"}, {"1","0","0"}),
+    ("several minimal points", flowA, toList(6 : "0"), {"0","1","1","1","0","1","1","1","0"}),
+    ("F_D(2)", lauricellaA 2, toList(4 : "0"), {"0","0","0","0","1","4"})}, c -> (
+    (name, A, b, w) := c;
+    G1 := gkzSystem(A, b, w);
+    a1 := fromFake G1;
+    expect(name | " fake path without strata", strataBuilt G1, false);
+    s1 := fromStrata G1;
+    G2 := gkzSystem(A, b, w);
+    s2 := fromStrata G2;
+    a2 := fromFake G2;
+    scan(keys a1, k -> (
+        expect(name | " fake against strata " | k, a1#k, s1#k);
+        expect(name | " fake after strata " | k, a2#k, a1#k);
+        expect(name | " strata after fake " | k, s2#k, s1#k)))))
+degreeBasis = value(GKZSeries#"private dictionary"#"degreeBasis")
+termCoordinates = value(GKZSeries#"private dictionary"#"termCoordinates")
+oldDegreeData = value(GKZSeries#"private dictionary"#"degreeModuleData")
+moduleIdealsOf = value(GKZSeries#"private dictionary"#"moduleIdealsOf")
+chosenOf = N -> apply(degreeBasis N, d -> apply(d#"chosen", c -> {c#0, c#1}))
+coordinateOf = (N, ex) -> flatten entries termCoordinates(N, sum ex, {{ex, 1}})
+multMatrix = (N, D, j) -> entries((degreeBasis N)#D#"T"#j)
+qq = L -> apply(L, r -> if instance(r, List) then qq r else r_QQ)
+tableBuilt = N -> any(keys N#"cache", k -> instance(k, Sequence) and #k > 0 and k#0 === "ordered monomials")
+twoPoints = relativeFaceModule({{"1", "1"}}, {{}, {0}, {1}})
+expect("degree basis two points", chosenOf twoPoints, {{{0, {0, 0}}}, {{0, {0, 1}}}})
+expect("degree basis two points T_0", multMatrix(twoPoints, 1, 0), qq {{-1}})
+expect("degree basis two points T_1", multMatrix(twoPoints, 1, 1), qq {{1}})
+expect("degree basis two points s_0", coordinateOf(twoPoints, {1, 0}), qq {-1})
+twoBirths = relativeFaceModule({{"1", "1"}}, {{0}, {1}})
+expect("degree basis two generators", chosenOf twoBirths, {{}, {{1, {0, 1}}, {1, {1, 0}}}})
+lateGenerator = relativeFaceModule({{"1", "0"}, {"0", "1"}}, {{0, 1}})
+expect("degree basis generator after zero degrees", chosenOf lateGenerator, {{}, {}, {{2, {1, 1}}}})
+expect("degree basis generator after zero degrees, s_0^2", coordinateOf(lateGenerator, {2, 0}), qq {0})
+triangleModule = relativeFaceModule({{"1", "0", "1"}, {"0", "1", "1"}}, {{}, {0}, {1}, {2}, {0, 1}, {0, 2}, {1, 2}})
+expect("degree basis triangle", chosenOf triangleModule, {{{0, {0, 0, 0}}}, {{0, {0, 0, 1}}}, {{0, {0, 0, 2}}}})
+expect("degree basis triangle degree one", apply({{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, ex -> coordinateOf(triangleModule, ex)), qq {{-1}, {-1}, {1}})
+expect("degree basis triangle degree two", apply({{2, 0, 0}, {1, 1, 0}, {1, 0, 1}, {0, 2, 0}, {0, 1, 1}, {0, 0, 2}}, ex -> coordinateOf(triangleModule, ex)), qq {{1}, {1}, {-1}, {1}, {-1}, {1}})
+squareModule = relativeFaceModule({{"1", "0", "1", "1"}, {"0", "1", "1", "2"}}, {{}, {0}, {1}, {2}, {3}, {0, 1}, {1, 2}, {2, 3}, {0, 3}})
+expect("degree basis square", chosenOf squareModule, {{{0, {0, 0, 0, 0}}}, {{0, {0, 0, 0, 1}}, {0, {0, 0, 1, 0}}}, {{0, {0, 0, 0, 2}}}})
+expect("degree basis square degree one", apply({{1, 0, 0, 0}, {0, 1, 0, 0}}, ex -> coordinateOf(squareModule, ex)), qq {{-1, -1}, {-2, -1}})
+expect("degree basis square degree two", apply({{0, 0, 1, 1}, {0, 0, 2, 0}, {2, 0, 0, 0}, {0, 2, 0, 0}, {1, 1, 0, 0}, {1, 0, 0, 1}, {0, 1, 1, 0}, {1, 0, 1, 0}, {0, 1, 0, 1}}, ex -> coordinateOf(squareModule, ex)), qq {{-2}, {2}, {-1}, {-2}, {-2}, {1}, {2}, {0}, {0}})
+expect("degree basis square merges s_2 s_3", ((degreeBasis squareModule)#2#"stats")#"goodRaw" - ((degreeBasis squareModule)#2#"stats")#"candidates", 1)
+expect("degree basis square distribution", apply(degreeBasis squareModule, d -> #(d#"chosen")), logarithmicProfile squareModule)
+expect("degree basis empty module", chosenOf relativeFaceModule({{"1", "1"}}, {}), {{}, {}})
+expect("degree basis empty module without vertices", chosenOf relativeFaceModule({}, {}, NVertices => 0), {{}})
+expect("degree basis empty face", chosenOf relativeFaceModule({{"1", "0"}, {"0", "1"}}, {{}}), {{{0, {0, 0}}}, {}, {}})
+scan(relativeFaceCases, c -> if c#"nvertices" > 0 then (
+    id := c#"id";
+    Nnew := relativeFaceModule(c#"columns", c#"goodFaces", NVertices => c#"nvertices");
+    Nold := relativeFaceModule(c#"columns", c#"goodFaces", NVertices => c#"nvertices");
+    (Q, JE, IK) := moduleIdealsOf Nold;
+    old := apply(nforms Nold + 1, D -> oldDegreeData(Nold, Q, JE, IK, D));
+    expect(id | " degree basis against all monomials", chosenOf Nnew, apply(old, d -> apply(d#"chosen", x -> {x#0, x#1})));
+    expect(id | " dual coordinates against all monomials", all(#old, D -> all(old#D#"monomials", m -> coordinateOf(Nnew, m#1) == (if old#D#"dual"#?(m#1) then old#D#"dual"#(m#1) else toList(#(old#D#"chosen") : 0_QQ)))), true);
+    expect(id | " degree basis distribution", apply(nforms Nnew + 1, q -> #select(flatten apply(#(degreeBasis Nnew), D -> apply((degreeBasis Nnew)#D#"chosen", x -> D - x#0)), y -> y == q)), logarithmicProfile Nnew);
+    expect(id | " degree basis without the table", tableBuilt Nnew, false)))
+scan({
+    ("quartic jump", {{1,1,1,1},{0,1,3,4}}, {"1","2"}, {"5","1","1","4"}),
+    ("quartic labels", {{1,1,1,1},{0,1,3,4}}, {"1/2","1/3"}, {"5","1","1","4"}),
+    ("ties", {{1,1,1,1,1},{0,1,5,10,11}}, {"-1","-2"}, {"10","6","5","8","8"}),
+    ("several minimal points", flowA, toList(6 : "0"), {"0","1","1","1","0","1","1","1","0"}),
+    ("F_D(2)", lauricellaA 2, toList(4 : "0"), {"0","0","0","0","1","4"})}, c -> (
+    (name, A, b, w) := c;
+    G1 := gkzSystem(A, b, w);
+    G2 := gkzSystem(A, b, w);
+    G2#"cache"#"allMonomials" = true;
+    viewOf := G -> {apply(seriesBasis G, S -> {S#"degree", S#"monomial", S#"logDegree", seriesString(S, 4)}), coefficientModules G, (fromFake G)#"coefficientSpaces"};
+    expect(name | " degree basis against all monomials", viewOf G1, viewOf G2);
+    expect(name | " no table of all monomials", any(G1#"lattices", L -> tableBuilt L#"module"), false)))
+bigShear = 2^80 + 7
+expect("large row shear", gkzRank gkzSystem({{1,1+bigShear,1+2*bigShear},{0,1,2}}, {1+bigShear,1}, {0,-1,0}), 2)
+expect("large weight scale", gkzRank gkzSystem({{1,1,1},{0,1,2}}, {0,0}, {0,-bigShear,0}), 2)
+smallBox = first seriesBasis gkzSystem({{1,1}}, {1/2}, {10^8,10^8+1})
+smallTerms = seriesInBox(smallBox, {-1/2,0}, {1/2,1})
+expect("small box with large absolute weights", apply(smallTerms, t -> t#0), {{1/2,0/1},{-1/2,1/1}})
+expect("small box coefficients", apply(smallTerms, t -> lift(t#1, QQ)), {1/1,1/2})
+scan({0,5,bigShear}, m -> (
+    A := {{1,1+m,1+2*m},{0,1,2}};
+    w := {0,-1,0};
+    H := gkzSystem(gkzPreprocess(A, w), {1+m,1});
+    G := gkzSystem({{1,1,1},{0,1,2}}, {1,1}, w);
+    view := X -> {triangulation X, fakeExponents X, apply(seriesBasis X, S -> seriesString(S, 2))};
+    expect("row shear preprocessing " | toString m, view H, view G)))
+closeRows = apply({bigShear,bigShear+1}, m -> {m,m+1,m+2})
+closeG = gkzSystem(closeRows, {(2*bigShear+1)/3,(2*bigShear+3)/3}, {0,2,0})
+plainG = gkzSystem({{1,1,1},{0,1,2}}, {2/3,1/3}, {0,2,0})
+expect("large residue representatives", apply(seriesBasis closeG, S -> seriesString(S, 2)), apply(seriesBasis plainG, S -> seriesString(S, 2)))
+scaledG = gkzSystem({{1,1,1},{0,1,2}}, {0,0}, {3,3-bigShear,3})
+originalG = gkzSystem({{1,1,1},{0,1,2}}, {0,0}, {0,-1,0})
+expect("primitive weights for order only", apply(seriesBasis scaledG, S -> seriesString(S, 2*bigShear)), apply(seriesBasis originalG, S -> seriesString(S, 2)))
+scan({2^29-1,2^29+1,2^30-1,bigShear}, m -> (
+    G := gkzSystem({{1,1,1},{0,1,4}}, {0,0}, {1,m,0});
+    expect("weight times the degree " | toString m, apply(flatten entries gens initialIdeal G, x -> first exponents x), {{0,4,0}});
+    expect("weight boundary facets " | toString m, triangulation G, {{0,2}});
+    expect("weight boundary volume " | toString m, normalizedVolume G, 4)))
+largeA = {{1,1,1,1},{0,1,3,4}}
+smallW = {1,0,10,2}
+smallG = gkzSystem(largeA, {1,2}, smallW)
+scan({bigShear*smallW, bigShear*smallW+largeA#1}, u -> (
+    G := gkzSystem(largeA, {1,2}, u);
+    expect("translated initial ideal", sort apply(flatten entries gens initialIdeal G, x -> first exponents x), sort {{3,0,0,1},{0,1,1,0},{2,0,1,0},{1,0,2,0},{0,0,3,0}});
+    expect("translated fake exponents", sort fakeExponents G, sort fakeExponents smallG);
+    expect("translated actual exponents", sort actualExponents G, sort actualExponents smallG)))
+expectError("large intermediate monomial", () -> gkzPreprocess(largeA, {0,0,2^30-1,1}))
+expectError("large residual weights", () -> gkzPreprocess(largeA, {0,0,1,bigShear}))
+expectError("negative check bound", () -> checkSeries(smallBox, -1))
+expectError("fractional homological degree", () -> intervalHomology(relativeFaceModule({{1}}, {{},{0}}), -1, 1, 1/2, 1))
+expectError("fractional column degree", () -> columnJumpIdeals({{1}}, {{0}}, -1, 1, 1/2, 1, NVariables => 1))
+expectError("split minors limit", () -> columnJumpIdeals(apply(108, i -> {1,1,1}), {{0,1,2}}, -1, 3, 0, 1, NVariables => 1))
+longColumn = apply(10, i -> apply(21, j -> if i == j%10 then {{{1},1}} else 0))
+longJump = columnJumpIdeals(longColumn, {{}} | apply(21, j -> {j}), -1, 0, 0, 1, NVariables => 1)
+expect("univariate orders beyond the minors limit", longJump#"orders", reverse toList(1..10))
+coprimeJump = columnJumpIdeals({{{{{1},1}},0},{0,{{{0},1},{{1},1}}}}, {{},{0},{1}}, -1, 0, 0, 1, NVariables => 1)
+expect("coprime diagonal factors", coprimeJump#"orders", {1,0})
 print("GKZSeries Macaulay2 tests: " | toString checks | " checks, " | toString(#failures) | " failures")
 scan(toList failures, f -> print f)
 if #failures > 0 then exit 1
