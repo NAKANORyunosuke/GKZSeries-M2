@@ -3968,14 +3968,15 @@ Usage
 doc ///
 Key
   spectralSequenceData
+  [spectralSequenceData, Verify]
 Headline
   the spectral sequence of the filtration by births
 Usage
   spectralSequenceData(N, Verify => false)
-  spectralSequenceData G
+  spectralSequenceData(G, Verify => false)
 Description
   Text
-    For a GKZ system, the data of all lattices with the cancellation pages and the surviving coefficient images ([HG] Corollary 5.4).
+    For a GKZ system, the data of all lattices with the cancellation pages and the surviving coefficient images ([HG] Corollary 5.4). With Verify => true, the function checks the image ranks R_p by direct linear algebra.
 ///
 
 doc ///
@@ -4440,13 +4441,14 @@ Description
 doc ///
 Key
   nearbyParameter
+  [nearbyParameter, Verify]
 Headline
   the profile and ranks at beta + eta
 Usage
   nearbyParameter(G, eta, Verify => false)
 Description
   Text
-    [HG] Theorem 5.10.
+    With Verify => true, the function compares the prediction of [HG] Theorem 5.10 with a direct computation at beta + eta.
 ///
 
 doc ///
@@ -4634,20 +4636,6 @@ Headline
 Description
   Text
     The entries of the columns are polynomials in this many parameters.
-///
-
-doc ///
-Key
-  [spectralSequenceData, Verify]
-Headline
-  compare the formula for R_p with direct linear algebra
-///
-
-doc ///
-Key
-  [nearbyParameter, Verify]
-Headline
-  compare the formula of [HG] Theorem 5.10 with the direct computation
 ///
 
 TEST ///
