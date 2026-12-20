@@ -37,10 +37,11 @@ limitations, is `docs/manual.md`.
 
 ## Citation
 
-Please cite the papers and the package.
+Please cite GKZSeries and the three papers that provide its mathematical background.
 
-- [HG] R. Nakano, *Logarithmic series solutions and rank jumps of homogeneous A-hypergeometric systems*, GKZSeries-papers, tag v1 (commit 007bdc8), https://github.com/NAKANORyunosuke/GKZSeries-papers/tree/007bdc8e6fc882da8b592709bda2360a47fe681d.
-- [VK] R. Nakano, *Variation of the columns in the Koszul complexes for logarithmic series solutions of homogeneous A-hypergeometric systems*, GKZSeries-papers, tag v1 (commit 007bdc8).
+- [HG] R. Nakano, [*Logarithmic series solutions and rank jumps of homogeneous A-hypergeometric systems*](https://github.com/NAKANORyunosuke/GKZSeries-papers/blob/007bdc8e6fc882da8b592709bda2360a47fe681d/logarithmic-series-rank-jumps/logarithmic-series-rank-jumps.pdf), preprint, 2026. GKZSeries-papers, tag v1 (commit 007bdc8).
+- [VK] R. Nakano, [*Variation of the columns in the Koszul complexes for logarithmic series solutions of homogeneous A-hypergeometric systems*](https://github.com/NAKANORyunosuke/GKZSeries-papers/blob/007bdc8e6fc882da8b592709bda2360a47fe681d/koszul-column-variation/koszul-column-variation.pdf), preprint, 2026. GKZSeries-papers, tag v1 (commit 007bdc8).
+- [CP] R. Nakano, [*Partitions of the columns in the Koszul complexes for logarithmic series solutions of homogeneous A-hypergeometric systems*](https://github.com/NAKANORyunosuke/GKZSeries-papers/blob/007bdc8e6fc882da8b592709bda2360a47fe681d/koszul-column-partitions/koszul-column-partitions.pdf), preprint, 2026. GKZSeries-papers, tag v1 (commit 007bdc8).
 
 ```bibtex
 @misc{GKZSeries,

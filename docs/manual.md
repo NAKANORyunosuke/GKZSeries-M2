@@ -84,8 +84,9 @@ The computation follows [HG].
 
 References
 
-- [HG] R. Nakano, *Logarithmic series solutions and rank jumps of homogeneous A-hypergeometric systems*, GKZSeries-papers, tag v1 (commit 007bdc8), https://github.com/NAKANORyunosuke/GKZSeries-papers/tree/007bdc8e6fc882da8b592709bda2360a47fe681d.
-- [VK] R. Nakano, *Variation of the columns in the Koszul complexes for logarithmic series solutions of homogeneous A-hypergeometric systems*, GKZSeries-papers, tag v1 (commit 007bdc8).
+- [HG] R. Nakano, [*Logarithmic series solutions and rank jumps of homogeneous A-hypergeometric systems*](https://github.com/NAKANORyunosuke/GKZSeries-papers/blob/007bdc8e6fc882da8b592709bda2360a47fe681d/logarithmic-series-rank-jumps/logarithmic-series-rank-jumps.pdf), preprint, 2026. GKZSeries-papers, tag v1 (commit 007bdc8).
+- [VK] R. Nakano, [*Variation of the columns in the Koszul complexes for logarithmic series solutions of homogeneous A-hypergeometric systems*](https://github.com/NAKANORyunosuke/GKZSeries-papers/blob/007bdc8e6fc882da8b592709bda2360a47fe681d/koszul-column-variation/koszul-column-variation.pdf), preprint, 2026. GKZSeries-papers, tag v1 (commit 007bdc8).
+- [CP] R. Nakano, [*Partitions of the columns in the Koszul complexes for logarithmic series solutions of homogeneous A-hypergeometric systems*](https://github.com/NAKANORyunosuke/GKZSeries-papers/blob/007bdc8e6fc882da8b592709bda2360a47fe681d/koszul-column-partitions/koszul-column-partitions.pdf), preprint, 2026. GKZSeries-papers, tag v1 (commit 007bdc8).
 - [SST] M. Saito, B. Sturmfels and N. Takayama, *Gröbner Deformations of Hypergeometric Differential Equations*, Springer, 2000.
 - [St] B. Sturmfels, *Gröbner Bases and Convex Polytopes*, American Mathematical Society, 1996.
 - [Ok] G. Okuyama, *Finite directional coefficient modules over Euler fibers of A-hypergeometric systems*, preprint, arXiv:2609.02449v3.
@@ -396,10 +397,11 @@ All cells `(s,t,p,D)` of every relative face module of the input, on fresh modul
 
 ## 11. Citation information
 
-Please cite the papers and the package.
+Please cite GKZSeries and the three papers that provide its mathematical background.
 
-- [HG] R. Nakano, *Logarithmic series solutions and rank jumps of homogeneous A-hypergeometric systems*, GKZSeries-papers, tag v1 (commit 007bdc8), https://github.com/NAKANORyunosuke/GKZSeries-papers/tree/007bdc8e6fc882da8b592709bda2360a47fe681d.
-- [VK] R. Nakano, *Variation of the columns in the Koszul complexes for logarithmic series solutions of homogeneous A-hypergeometric systems*, GKZSeries-papers, tag v1 (commit 007bdc8).
+- [HG] R. Nakano, [*Logarithmic series solutions and rank jumps of homogeneous A-hypergeometric systems*](https://github.com/NAKANORyunosuke/GKZSeries-papers/blob/007bdc8e6fc882da8b592709bda2360a47fe681d/logarithmic-series-rank-jumps/logarithmic-series-rank-jumps.pdf), preprint, 2026. GKZSeries-papers, tag v1 (commit 007bdc8).
+- [VK] R. Nakano, [*Variation of the columns in the Koszul complexes for logarithmic series solutions of homogeneous A-hypergeometric systems*](https://github.com/NAKANORyunosuke/GKZSeries-papers/blob/007bdc8e6fc882da8b592709bda2360a47fe681d/koszul-column-variation/koszul-column-variation.pdf), preprint, 2026. GKZSeries-papers, tag v1 (commit 007bdc8).
+- [CP] R. Nakano, [*Partitions of the columns in the Koszul complexes for logarithmic series solutions of homogeneous A-hypergeometric systems*](https://github.com/NAKANORyunosuke/GKZSeries-papers/blob/007bdc8e6fc882da8b592709bda2360a47fe681d/koszul-column-partitions/koszul-column-partitions.pdf), preprint, 2026. GKZSeries-papers, tag v1 (commit 007bdc8).
 
 ```bibtex
 @misc{GKZSeries,
