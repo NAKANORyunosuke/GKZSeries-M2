@@ -20,6 +20,9 @@ export {
     "minimalGoodFaces",
     "intervalHomology",
     "cycleCount",
+    "cycleEdgeCount",
+    "cycleData",
+    "CycleLimit",
     "intervalHomologyTable",
     "quotientDimensions",
     "logarithmicProfile",
@@ -48,6 +51,9 @@ export {
     "rankJump",
     "SeriesBasisElement",
     "seriesBasis",
+    "JointSeriesElement",
+    "jointSeriesBasis",
+    "jointBasisChange",
     "seriesCoefficient",
     "truncatedSeries",
     "seriesInBox",
@@ -60,6 +66,8 @@ export {
     "fakeExponents",
     "fakeIndicialIdeal",
     "unrealizedFakeExponents",
+    "saitoExponentClasses",
+    "restrictedCoefficientSpace",
     "canonicalBase",
     "coefficientModules",
     "seriesString",
@@ -67,8 +75,16 @@ export {
     "parameterNeighborhood",
     "nearbyParameter",
     "jumpIdeals",
+    "HigherSolution",
+    "localQuotient",
+    "higherSolutionBasis",
+    "checkHigherSolution",
+    "checkHigherIndependence",
     "columnJumpIdeals",
     "rankDrop",
+    "torsionExponents",
+    "liftableDimension",
+    "specializationChanges",
     "NVariables"
     }
 
@@ -210,25 +226,54 @@ intervalDimensions = (N, s, t) -> (
     result
     )
 
-intervalHomology = {Backend => "support"} >> opts -> args -> (
+cycleEdgeLimit = 500
+
+checkCycleLimit = c -> (
+    if not instance(c, ZZ) or c < 0 then gkzInvalid "CycleLimit must be a nonnegative integer";
+    c)
+
+intervalHomology = {Backend => "support", CycleLimit => cycleEdgeLimit} >> opts -> args -> (
     (N, s, t, p, D) := args;
     checkInterval(N, s, t);
     checkDegrees(p, D);
+    limit := checkCycleLimit opts.CycleLimit;
     if p < 0 or D < 0 or p > D then return 0;
     if not member(opts.Backend, {"support", "direct"}) then (
         if not member(opts.Backend, {"link", "cycles"}) then gkzInvalid("unknown backend " | toString opts.Backend | "; use \"support\", \"direct\", \"link\" or \"cycles\"");
-        return backendHomology(N, s, t, p, D, opts.Backend));
+        return backendHomology(N, s, t, p, D, opts.Backend, limit));
     h := if opts.Backend == "direct" then intervalDimensions(N, s, t) else supportDimensions(N, s, t);
     if h#?(p, D) then h#(p, D) else 0
     )
 
-cycleCount = (N, s, t, p, D) -> (
+cycleCell = (N, s, t, p, D) -> (
     checkInterval(N, s, t);
     checkDegrees(p, D);
-    if p < 0 or D < 0 or p > D or D > N#"e" or s >= t then return 0;
-    if not any(N#"faces", G -> s < N#"birth"#G and N#"birth"#G <= t) then return 0;
-    data := transferData(N, s, t);
-    max(cycleKernel(N, data, D - p, D, true), cycleKernel(N, data, D - p - 1, D, true))
+    if p < 0 or D < 0 or p > D or D > N#"e" or s >= t then return null;
+    if not any(N#"faces", G -> s < N#"birth"#G and N#"birth"#G <= t) then return null;
+    transferData(N, s, t)
+    )
+
+cycleSizes = (N, s, t, p, D) -> (
+    data := cycleCell(N, s, t, p, D);
+    if data === null then return {(0, 0)};
+    apply({D - p, D - p - 1}, z -> cycleSize(N#"e", D, cycleWeightCached(N, s, t, data, z)))
+    )
+
+cycleCount = (N, s, t, p, D) -> max apply(cycleSizes(N, s, t, p, D), x -> x#1)
+
+cycleEdgeCount = (N, s, t, p, D) -> max apply(cycleSizes(N, s, t, p, D), x -> x#0)
+
+cycleData = {CycleLimit => cycleEdgeLimit} >> opts -> args -> (
+    (N, s, t, p, D) := args;
+    limit := checkCycleLimit opts.CycleLimit;
+    data := cycleCell(N, s, t, p, D);
+    if data === null then return {};
+    levels := toList(max(D - p - 1, 0) .. D - p);
+    left := binomial(N#"e", D);
+    scan(levels, z -> (
+        cycleLimitCheck((cycleSize(N#"e", D, cycleWeightCached(N, s, t, data, z)))#0, limit);
+        if left > limit then error("GKZSeries: resource limit: the cycle graph has " | toString left | " left vertices (limit " | toString limit | "); raise CycleLimit")));
+    apply(levels, z -> cycleDiagnostic(N, data, z, D, limit))
     )
 
 relativeFacesOf = (N, s, t) -> select(N#"faces", G -> s < N#"birth"#G and N#"birth"#G <= t)
@@ -463,7 +508,6 @@ transferData = (N, s, t) -> (
     result
     )
 
-cycleLimit = 14
 
 frameRows = (N, vertices) -> (
     e := N#"e";
@@ -482,33 +526,29 @@ rowBasis = R -> (
     R^picked
     )
 
-cycleKernel = (N, data, z, D, countOnly) -> (
+cycleGraph = (N, data, z, D) -> (
     totals := data#"totals";
-    if z < 0 or z >= #totals then return 0;
-    total := totals#z;
-    if total == 0 then return 0;
-    Mz := if z < #(data#"M") then (data#"M")#z else map(QQ^0, QQ^total, 0);
-    T := gens ker Mz;
+    total := if z >= 0 and z < #totals then totals#z else 0;
+    T := if total == 0 then map(QQ^0, QQ^0, 0) else gens ker (if z < #(data#"M") then (data#"M")#z else map(QQ^0, QQ^total, 0));
     dimT := numColumns T;
-    if D == 0 then return (if countOnly then 0 else dimT);
     e := N#"e";
-    if D > e or dimT == 0 then return 0;
     faces := data#"faces";
     hdim := data#"hdim";
     gam := new MutableHashTable;
-    scan(N#"n", v -> (
+    if dimT > 0 then scan(N#"n", v -> (
         rows := flatten apply(#faces, f -> if member(v, faces#f) then toList((data#"offsets")#z#f .. (data#"offsets")#z#f + hdim(f, z) - 1) else {});
         if #rows > 0 then (
             g := rowBasis T^rows;
             if numRows g > 0 then gam#v = g)));
     vertices := sort keys gam;
-    alpha := frameRows(N, vertices) * N#"columns";
+    frame := frameRows(N, vertices);
+    alpha := frame * N#"columns";
     lefts := subsets(e, D);
     lidx := new HashTable from apply(#lefts, i -> lefts#i => i);
-    rights := flatten flatten apply(vertices, v -> apply(subsets(e, D - 1), I -> apply(numRows gam#v, k -> (v, I, k))));
+    rights := if D == 0 then {} else flatten flatten apply(vertices, v -> apply(subsets(e, D - 1), I -> apply(numRows gam#v, k -> (v, I, k))));
     edges := flatten apply(#rights, r -> (
         (v, I, k) := rights#r;
-        apply(select(e, i -> not member(i, I) and alpha_(i, v) != 0), i -> (lidx#(sort append(I, i)), r, signBefore(I, i), alpha_(i, v)))));
+        apply(select(e, i -> not member(i, I) and alpha_(i, v) != 0), i -> (lidx#(sort append(I, i)), r, signBefore(I, i), alpha_(i, v), i))));
     nE := #edges;
     nL := #lefts;
     adj := new MutableHashTable;
@@ -532,39 +572,136 @@ cycleKernel = (N, data, z, D, countOnly) -> (
                     tree#k = true;
                     queue = append(queue, y)))))));
     cuts := select(nE, k -> not tree#?k);
-    b := #cuts;
-    if countOnly then return b;
-    if b > cycleLimit then error("GKZSeries: resource limit: the cycle graph has " | toString b | " independent cycles (limit " | toString cycleLimit | "); use the link or direct backend");
     lambda := apply(cuts, k -> edges#k#3 * g#(edges#k#0) / g#(nL + edges#k#1));
-    mu := 0;
+    new HashTable from {"dimT" => dimT, "gam" => new HashTable from gam, "vertices" => vertices, "frame" => frame, "lefts" => lefts,
+        "rights" => rights, "edges" => edges, "tree" => new HashTable from tree, "cuts" => cuts, "lambda" => lambda}
+    )
+
+cycleLimitCheck = (nE, limit) -> if nE > limit then error("GKZSeries: resource limit: the cycle graph has " | toString nE | " edges (limit " | toString limit | "); raise CycleLimit or use the link or direct backend")
+
+cycleConstraints = G -> (
+    edges := G#"edges";
+    rights := G#"rights";
+    dimT := G#"dimT";
+    nE := #edges;
+    nL := #(G#"lefts");
+    muJ := 0;
     cons := {};
     scan(nL, J -> (
         ks := select(nE, k -> edges#k#0 == J);
-        if #ks == 0 then mu = mu + dimT else (
-            GJ := matrix apply(ks, k -> (r := rights#(edges#k#1); first entries (gam#(r#0))^{r#2}));
-            mu = mu + dimT - rank GJ;
+        if #ks == 0 then muJ = muJ + dimT else (
+            GJ := matrix apply(ks, k -> (r := rights#(edges#k#1); first entries ((G#"gam")#(r#0))^{r#2}));
+            muJ = muJ + dimT - rank GJ;
             Lk := gens ker transpose GJ;
             scan(numColumns Lk, c -> cons = append(cons, apply(2 * nE, i -> (
                 pos := position(ks, k -> k == i);
                 if pos === null then 0_QQ else Lk_(pos, c))))))));
     scan(#rights, r -> cons = append(cons, apply(2 * nE, i -> if i >= nE and edges#(i - nE)#1 == r then (edges#(i - nE)#2)_QQ else 0_QQ)));
-    scan(nE, k -> if tree#?k then cons = append(cons, apply(2 * nE, i -> if i == k then -1_QQ else if i == nE + k then 1_QQ else 0_QQ)));
+    scan(nE, k -> if (G#"tree")#?k then cons = append(cons, apply(2 * nE, i -> if i == k then -1_QQ else if i == nE + k then 1_QQ else 0_QQ)));
+    (muJ, cons)
+    )
+
+stackedKernel = (G, muJ, cons) -> (
+    edges := G#"edges";
+    cuts := G#"cuts";
+    lambda := G#"lambda";
+    nE := #edges;
+    b := #cuts;
     conditions := apply(b, j -> apply(2 * nE, i -> if i == nE + cuts#j then 1_QQ else if i == cuts#j then -(lambda#j) else 0_QQ));
     stacked := if #cons + b == 0 then map(QQ^0, QQ^(2 * nE), 0) else matrix(QQ, cons | conditions);
-    mu + numColumns gens ker stacked
+    muJ + numColumns gens ker stacked
+    )
+
+cycleMap = (data, z) -> (
+    total := (data#"totals")#z;
+    if z < #(data#"M") then (data#"M")#z else map(QQ^0, QQ^total, 0)
+    )
+
+cycleWeight = (N, data, z) -> (
+    totals := data#"totals";
+    if z < 0 or z >= #totals or totals#z == 0 then return 0;
+    total := totals#z;
+    Mz := cycleMap(data, z);
+    dimT := numColumns gens ker Mz;
+    if dimT == 0 then return 0;
+    faces := data#"faces";
+    hdim := data#"hdim";
+    sum(N#"n", v -> (
+        rows := flatten apply(#faces, f -> if member(v, faces#f) then toList((data#"offsets")#z#f .. (data#"offsets")#z#f + hdim(f, z) - 1) else {});
+        if #rows == 0 then 0 else dimT - (numColumns gens ker (Mz || map(QQ^(#rows), QQ^total, (i, j) -> if j == rows#i then 1 else 0)))))
+    )
+
+cycleWeightCached = (N, s, t, data, z) -> (
+    if z < 0 then return 0;
+    key := ("cycleWeight", s, t, z);
+    if not N#"cache"#?key then N#"cache"#key = cycleWeight(N, data, z);
+    N#"cache"#key
+    )
+
+cycleSize = (e, D, a) -> (
+    if D < 1 or D > e or a == 0 then return (0, 0);
+    nE := a * binomial(e, D - 1) * (e - D + 1);
+    (nE, nE - binomial(e, D) - a * binomial(e, D - 1) + 1)
+    )
+
+cycleKernel = (N, s, t, data, z, D, limit) -> (
+    totals := data#"totals";
+    if z < 0 or z >= #totals then return 0;
+    if totals#z == 0 then return 0;
+    if D == 0 then return numColumns gens ker cycleMap(data, z);
+    if D > N#"e" then return 0;
+    a := cycleWeightCached(N, s, t, data, z);
+    if a == 0 then return (numColumns gens ker cycleMap(data, z)) * binomial(N#"e", D);
+    cycleLimitCheck((cycleSize(N#"e", D, a))#0, limit);
+    G := cycleGraph(N, data, z, D);
+    (muJ, cons) := cycleConstraints G;
+    stackedKernel(G, muJ, cons)
+    )
+
+cycleDiagnostic = (N, data, z, D, limit) -> (
+    G := cycleGraph(N, data, z, D);
+    edges := G#"edges";
+    cuts := G#"cuts";
+    lambda := G#"lambda";
+    nE := #edges;
+    b := #cuts;
+    a := sum(G#"vertices", v -> numRows (G#"gam")#v);
+    if (nE, b) != cycleSize(N#"e", D, a) then error "GKZSeries: internal check failed: the cycle graph does not have the size of the formula";
+    (muJ, cons) := cycleConstraints G;
+    C := if #cons == 0 then map(QQ^0, QQ^(2 * nE), 0) else matrix(QQ, cons);
+    Psi := gens ker C;
+    prows := flatten apply(cuts, k -> {k, nE + k});
+    proj := if b == 0 then map(QQ^0, source Psi, 0) else Psi^prows;
+    P := if b == 0 then map(QQ^0, QQ^0, 0) else mingens image proj;
+    ell := numColumns P;
+    if ell > 0 and rank P != ell then error "GKZSeries: internal check failed: every cycle polynomial vanishes";
+    mu := muJ + numColumns Psi - ell;
+    Q := if ell == 0 then map(QQ^b, QQ^0, 0) else matrix(QQ, apply(b, j -> apply(ell, c -> P_(2 * j + 1, c) - lambda#j * P_(2 * j, c))));
+    rQ := rank Q;
+    k := mu + ell - rQ;
+    if k != stackedKernel(G, muJ, cons) then error "GKZSeries: internal check failed: the rank of Q disagrees with the kernel of the joined constraints";
+    new HashTable from {
+        "z" => z, "D" => D, "ZDimension" => G#"dimT",
+        "n" => apply(G#"vertices", v -> {v, numRows (G#"gam")#v}),
+        "frame" => G#"frame", "left" => G#"lefts",
+        "right" => apply(G#"rights", r -> {r#0, r#1, r#2}),
+        "edges" => apply(edges, x -> {x#0, x#1, x#4, x#2, x#3}),
+        "cutEdges" => cuts, "lambda" => lambda, "mu" => mu, "ell" => ell,
+        "B" => (if b == 0 then map(QQ^0, QQ^0, 0) else P), "Q" => Q, "rankQ" => rQ, "kernel" => k}
     )
 
 transferRankCount = (N, data, z, D) -> if z < 0 or z >= #(data#"totals") then 0 else sum(#(data#"faces"), f -> (
     F := (data#"faces")#f;
     if #F <= N#"e" - D then (data#"hdim")(f, z) * binomial(N#"e" - #F, D) else 0))
 
-backendHomology = (N, s, t, p, D, backend) -> (
+backendHomology = (N, s, t, p, D, backend, limit) -> (
     if D > N#"e" or s >= t then return 0;
     if not any(N#"faces", G -> s < N#"birth"#G and N#"birth"#G <= t) then return 0;
     if backend == "link" then return doubleComplexHomology(N, s, t, p, D);
     data := transferData(N, s, t);
     z := D - p;
-    cycleKernel(N, data, z, D, false) + cycleKernel(N, data, z - 1, D, false) - transferRankCount(N, data, z - 1, D)
+    scan({z - 1, z}, y -> cycleLimitCheck((cycleSize(N#"e", D, cycleWeightCached(N, s, t, data, y)))#0, limit));
+    cycleKernel(N, s, t, data, z, D, limit) + cycleKernel(N, s, t, data, z - 1, D, limit) - transferRankCount(N, data, z - 1, D)
     )
 
 cval = (N, p, s, t, D) -> if p < 0 or s >= t then 0 else intervalHomology(N, s, t, p, D)
@@ -1085,6 +1222,8 @@ rankJump GKZSystem := G -> (
 logarithmFreeDimension GKZSystem := G -> sum(G#"lattices", L -> logarithmFreeDimension L#"module")
 
 SeriesBasisElement = new Type of HashTable
+
+JointSeriesElement = new Type of SeriesBasisElement
 
 primitiveVector = v -> (
     sc := lcm apply(v, x -> denominator x);
@@ -2119,6 +2258,102 @@ leadingGroups GKZSystem := G -> (
     G#"cache"#"leadingGroups"
     )
 
+lastPivotRows = Y -> (
+    h := numRows Y;
+    if h == 0 or numColumns Y == 0 then return {};
+    R := reducedRowEchelonForm transpose(Y^(reverse toList(0 .. h - 1)));
+    apply(select(entries R, r -> any(r, x -> x != 0)), r -> {h - 1 - position(r, x -> x != 0), reverse r})
+    )
+
+groupSpanCoordinates = (L, D, supports) -> (
+    deg := L#"degrees"#D;
+    h := #(deg#"chosen");
+    loc := localSupports(L#"V", supports);
+    if deg#?"dual" then (
+        vecs := apply(select(keys deg#"dual", ex -> any(loc, I -> all(I, j -> ex#j > 0))), ex -> deg#"dual"#ex);
+        if #vecs == 0 then map(QQ^h, QQ^0, 0) else transpose matrix(QQ, vecs))
+    else submoduleSpan(L#"module", loc, D)
+    )
+
+jointLatticeOf = (G, L) -> (
+    n := numColumns G#"matrix";
+    V := L#"V";
+    groups := L#"groups";
+    u := #groups;
+    leading := select(leadingGroups G, g -> g#"lattice" == L#"lattice");
+    if #leading != u then error "GKZSeries internal error: the leading groups do not match the strata of the lattice";
+    expected := new MutableHashTable;
+    scan(u, a -> scan(leading#a#"joint", t -> expected#(a, t#0 + leading#a#"cardinality", t#1) = t#2));
+    found := new MutableHashTable;
+    elements := {};
+    changes := {};
+    scan(#(L#"degrees"), D -> (
+        deg := L#"degrees"#D;
+        h := #(deg#"chosen");
+        if h == 0 then return;
+        members := new MutableHashTable;
+        scan(u, a -> if #(keys members) < h then
+            scan(lastPivotRows groupSpanCoordinates(L, D, flatten take(groups, a + 1)), r -> if not members#?(r#0) then members#(r#0) = {a, r#1}));
+        if sort keys members != toList(0 .. h - 1) then error "GKZSeries internal error: a coordinate of M has no leading group";
+        X := transpose matrix(QQ, apply(h, p -> members#p#1));
+        if not all(h, i -> X_(i, i) == 1 and all(i, j -> X_(i, j) == 0)) then error "GKZSeries internal error: the joint basis is not unitriangular";
+        C := inverse X;
+        if C * X != id_(QQ^h) then error "GKZSeries internal error: the change of basis is not the inverse";
+        changes = append(changes, {L#"lattice", D, C});
+        scan(h, p -> (
+            a := members#p#0;
+            c := deg#"chosen"#p;
+            l := #(groups#a#0);
+            key := (a, D, D - c#0);
+            found#key = (if found#?key then found#key else 0) + 1;
+            mono := apply(n, j -> if member(j, V) then c#1#(position(V, v -> v == j)) else 0);
+            elements = append(elements, new JointSeriesElement from {
+                "system" => G, "data" => L, "degree" => D, "index" => p, "monomial" => mono,
+                "birth" => c#0, "logDegree" => D - c#0, "weight" => L#"omega"#(groups#a#0), "cardinality" => l,
+                "leadingLogDegree" => D - l, "combination" => flatten entries C^{p}
+                })))));
+    if sort pairs found =!= sort pairs expected then error "GKZSeries internal error: the joint basis does not realize the multiplicities of the leading groups";
+    {elements, changes}
+    )
+
+jointSeriesData = G -> (
+    if not G#"cache"#?"jointSeriesBasis" then (
+        parts := apply(seriesData G, L -> jointLatticeOf(G, L));
+        G#"cache"#"jointSeriesBasis" = {flatten apply(parts, first), flatten apply(parts, last)});
+    G#"cache"#"jointSeriesBasis"
+    )
+
+jointSeriesBasis = method()
+jointSeriesBasis GKZSystem := G -> first jointSeriesData G
+
+jointBasisChange = method()
+jointBasisChange GKZSystem := G -> last jointSeriesData G
+
+seriesCoefficient(JointSeriesElement, List) := (S, v0) -> (
+    v := apply(v0, parseRational);
+    checkLatticePoint(S, v);
+    key := ("coefficients", S#"data"#"lattice", S#"degree", v);
+    memo := S#"system"#"cache";
+    if not memo#?key then memo#key = coefficientsAtPoint(S, v);
+    c := S#"combination";
+    sum(#c, t -> c#t * memo#key#t)
+    )
+
+checkSeries(JointSeriesElement, Thing) := (S, K0) -> (
+    out := (lookup(checkSeries, SeriesBasisElement, Thing))(S, K0);
+    if not first out then return out;
+    L := S#"data";
+    w := S#"system"#"weight";
+    ts := truncatedSeries(S, max values L#"omega" - weightOf(w, L#"lambda") + parseRational K0);
+    ws := apply(ts, t -> weightOf(w, t#0));
+    best := min ws;
+    lead := max apply(select(#ts, i -> ws#i == best), i -> first degree ts#i#1);
+    full := max apply(ts, t -> first degree t#1);
+    if best != S#"weight" or lead != S#"leadingLogDegree" or full != S#"logDegree" then
+        return {false, "least weight, leading or full logarithmic degree"};
+    out
+    )
+
 actualExponents = method()
 
 leadingProfileOf = (G, groups) -> (
@@ -2337,6 +2572,105 @@ unrealizedFakeExponents = method()
 unrealizedFakeExponents GKZSystem := G -> (
     act := set apply(actualExponents G, last);
     select(fakeExponents G, v -> not act#?v)
+    )
+
+restrictedLimit = 20000
+
+restrictedCheckDegree = (n, k) -> if binomial(n + k - 1, k) > restrictedLimit then
+    error("GKZSeries: resource limit: the degree " | toString k | " has more than " | toString restrictedLimit | " monomials in " | toString n | " variables")
+
+restrictedMonomials = (R, n, k) -> (
+    restrictedCheckDegree(n, k);
+    mons := apply(flatten entries basis(k, R), m -> first exponents m);
+    apply(sort apply(mons, a -> {sum(n, i -> a#(n - 1 - i) * (k + 1)^(n - 1 - i)), a}), last)
+    )
+
+restrictedEchelon = rows -> (
+    m := #rows;
+    if m == 0 then return {};
+    c := #(rows#0);
+    A := new MutableList from rows;
+    r := 0;
+    for j from 0 to c - 1 do if r < m then (
+        p := position(toList(r .. m - 1), i -> (A#i)#j != 0);
+        if p =!= null then (
+            p = p + r;
+            tmp := A#r;
+            A#r = A#p;
+            A#p = tmp;
+            x := (A#r)#j;
+            A#r = apply(A#r, y -> y / x);
+            scan(m, i -> if i != r and (A#i)#j != 0 then (
+                f := (A#i)#j;
+                A#i = apply(c, t -> (A#i)#t - f * (A#r)#t)));
+            r = r + 1));
+    apply(r, i -> A#i)
+    )
+
+restrictedFamily = (fam, n) -> (
+    if not instance(fam, List) then gkzInvalid "the family must be a list of negative supports";
+    scan(fam, I -> (
+        if not instance(I, List) or not all(I, x -> instance(x, ZZ)) then gkzInvalid "a member of the family is not a list of column indices";
+        if not all(I, x -> 0 <= x and x < n) then gkzInvalid("the member " | toString I | " of the family has an index outside 0.." | toString(n - 1));
+        if not all(#I - 1, k -> I#k < I#(k + 1)) then gkzInvalid("the member " | toString I | " of the family is not strictly increasing")));
+    sortFaces(unique fam, n)
+    )
+
+restrictedCoefficientSpace = method()
+restrictedCoefficientSpace(GKZSystem, List, List) := (G, v0, family) -> (
+    A := G#"matrix";
+    n := numColumns A;
+    d := numRows A;
+    v := apply(v0, parseRational);
+    if #v != n then gkzInvalid("the exponent has length " | toString(#v) | " but A has " | toString n | " columns");
+    if flatten entries(G#"inputMatrix" * transpose matrix{v}) != G#"inputBeta" then gkzInvalid "the exponent does not satisfy A v = beta";
+    fam := restrictedFamily(family, n);
+    I0 := negativeSupport v;
+    if member(I0, fam) then gkzInvalid("the negative support " | toString I0 | " of the exponent belongs to the family");
+    lats := G#"lattices";
+    li := position(lats, L -> all(n, j -> denominator(v#j - (L#"lambda")#j) == 1));
+    AQ := sub(A, QQ);
+    Lt := if li === null then (
+        U := select(n, j -> denominator v#j != 1);
+        eta := apply(d, i -> (G#"beta")#i - sum(U, j -> AQ_(i, j) * v#j));
+        if any(eta, a -> denominator a != 1) then error "GKZSeries internal error: eta is not integral";
+        new HashTable from {"U" => U, "V" => select(n, j -> denominator v#j == 1), "eta" => apply(eta, a -> lift(a, ZZ))}
+        ) else lats#li;
+    scan(fam, I -> if not (isSubset(I, Lt#"V") and feasibleSupport(G, Lt, I)) then
+        gkzInvalid(toString I | " is not the negative support of a point in the lattice of the exponent"));
+    zeroResult := l -> new HashTable from {"lattice" => l, "support" => I0, "family" => fam, "dimensions" => {}, "basis" => {},
+        "annihilator" => {{{toList(n : 0), 1_QQ}}}};
+    if li === null then return zeroResult(-1);
+    good := Lt#"goodFaces";
+    if not member(I0, good) then return zeroResult li;
+    s := getSymbol "s";
+    R := QQ(monoid[s_0 .. s_(n - 1)]);
+    x := gens R;
+    mono := F -> 1_R * product(F, j -> x#j);
+    minimalGood := select(good, F -> not any(good, H -> H != F and isSubset(H, F)));
+    Ip := ideal apply(minimalGood, mono);
+    K := intersect apply(select(G#"facets", sigma -> isSubset(Lt#"U", sigma)), sigma -> ideal(apply(select(n, j -> not member(j, sigma)), j -> x#j) | {0_R}));
+    theta := ideal apply(d, i -> sum(n, j -> A_(i, j) * x#j));
+    Q0 := intersect(Ip, K) + theta * Ip + ideal(apply(select(fam, I -> member(I, good)), mono) | {0_R});
+    Ann := quotient(Q0, mono I0);
+    S := R / Ann;
+    dims := {};
+    basisList := {};
+    k := 0;
+    while (
+        mons := restrictedMonomials(R, n, k);
+        std := apply(flatten entries basis(k, S), t -> lift(t, R));
+        #std > 0
+        ) do (
+        nf := apply(mons, a -> (product(n, j -> (x#j)^(a#j))) % Ann);
+        rows := apply(std, t -> apply(#mons, c -> coefficient(t, nf#c) / product(mons#c, e -> e!)));
+        E := restrictedEchelon rows;
+        if #E != #std then error "GKZSeries internal check failed: the dual of the standard monomials is dependent";
+        dims = append(dims, #E);
+        basisList = basisList | reverse apply(E, r -> apply(select(#mons, c -> r#c != 0), c -> {mons#c, r#c}));
+        k = k + 1);
+    new HashTable from {"lattice" => li, "support" => I0, "family" => fam, "dimensions" => dims, "basis" => basisList,
+        "annihilator" => canonicalBasis(Ann, R)}
     )
 
 leadingSummaryFromStrata = G -> (
@@ -2580,15 +2914,23 @@ canonicalBasis = (I, B) -> (
 
 minorsIdeal = (k, M, B) -> if k <= 0 then ideal(1_B) else if k > min(numRows M, numColumns M) then ideal(0_B) else minors(k, M)
 
+engineDegreeLimit = 2^31 - 1
+
 columnEntry = (x, R, m) -> (
     if instance(x, String) or instance(x, ZZ) or instance(x, QQ) then return (parseRational x)_R;
-    f := 0_R;
+    acc := new MutableHashTable;
     scan(x, tm -> (
         if #tm != 2 then gkzInvalid "a term must be a pair {exponents, coefficient}";
-        ex := tm#0;
+        ex := toList tm#0;
         if #ex != m then gkzInvalid("an exponent vector has length " | toString(#ex) | " instead of " | toString m);
         if any(ex, k -> not instance(k, ZZ) or k < 0) then gkzInvalid "exponents must be nonnegative integers";
-        f = f + (parseRational(tm#1))_R * product(m, i -> (R_i)^(ex#i))));
+        c := parseRational(tm#1);
+        acc#ex = (if acc#?ex then acc#ex else 0_QQ) + c));
+    f := 0_R;
+    scan(sort keys acc, ex -> if acc#ex != 0 then (
+        if sum ex > engineDegreeLimit then
+            gkzUnsupported("a term of total degree " | toString(sum ex) | " exceeds the exponent range 2^31 - 1 of the Macaulay2 engine");
+        f = f + (acc#ex)_R * product(m, i -> (R_i)^(ex#i))));
     f
     )
 
@@ -2685,16 +3027,189 @@ columnJumpIdeals = {NVariables => null} >> opts -> args -> (
         if #B != 1 then error "GKZSeries: internal check failed: an ideal of one variable is not principal";
         min apply(B#0, tm -> (tm#0)#0))) else null;
     new HashTable from {"nvariables" => m, "interval" => {s, t}, "p" => p, "D" => D, "genericRank" => rho,
-        "ideals" => ideals, "splitIdeals" => split, "orders" => orders}
+        "ideals" => ideals, "splitIdeals" => split, "orders" => orders, "targetDimension" => #dst}
     )
 
 vanishesAt = (B, x) -> all(B, f -> sum(f, tm -> tm#1 * product(#x, i -> (x#i)^((tm#0)#i))) == 0)
 
+checkColumnSplit = (J, x) ->
+    scan(J#"splitIdeals", FB -> if vanishesAt(FB#1, x) then gkzInvalid("the columns of face " | toString(FB#0) | " are dependent at this point"))
+
 rankDrop = (J, point) -> (
     x := apply(point, parseRational);
     if #x != J#"nvariables" then gkzInvalid("the point has " | toString(#x) | " coordinates instead of " | toString J#"nvariables");
-    scan(J#"splitIdeals", FB -> if vanishesAt(FB#1, x) then gkzInvalid("the columns of face " | toString(FB#0) | " are dependent at this point"));
+    checkColumnSplit(J, x);
     #select(J#"ideals", jb -> vanishesAt(jb#1, x))
+    )
+
+torsionExponents = J -> (
+    if J#"nvariables" != 1 then gkzInvalid "the family must have one parameter";
+    checkColumnSplit(J, {0});
+    o := append(J#"orders", 0);
+    select(apply(J#"genericRank", j -> o#j - o#(j + 1)), a -> a > 0)
+    )
+
+liftableDimension = (J, m) -> (
+    exps := torsionExponents J;
+    if J#"p" != 0 then gkzInvalid "lifting functionals requires p = 0";
+    if not instance(m, ZZ) or m < 1 then gkzInvalid "the lifting order must be a positive integer";
+    J#"targetDimension" - J#"genericRank" + #select(exps, a -> a >= m)
+    )
+
+specializationFamily = (L, R, m) -> (
+    if not (instance(L, List) or instance(L, Sequence)) or #L != 2 then gkzInvalid "a lattice must be a pair {columns, goodFaces}";
+    rows := toList L#0;
+    if #rows == 0 then gkzInvalid "a lattice has no forms; lattices with e = 0 do not change and are omitted";
+    if any(rows, r -> not instance(r, List)) or #(unique apply(rows, r -> #r)) != 1 then gkzInvalid "rows of the columns have different lengths";
+    e := #rows;
+    n := #(rows#0);
+    X := matrix apply(rows, r -> apply(r, x -> columnEntry(x, R, m)));
+    fs := unique apply(toList L#1, F -> (
+        G := sort toList F;
+        if #(unique G) != #G then gkzInvalid("face " | toString G | " repeats a vertex");
+        if any(G, v -> not instance(v, ZZ) or v < 0 or v >= n) then gkzInvalid("face " | toString G | " has a vertex outside 0.." | toString(n - 1));
+        G));
+    faceSet := set fs;
+    scan(fs, G -> scan(subsets G, F -> if faceSet#?F then scan(G, v -> (
+        if not member(v, F) and not faceSet#?(sort append(F, v)) then
+            gkzInvalid("the good faces are not order-convex at " | toString F | " in " | toString G)))));
+    birth := new HashTable from apply(fs, G -> G => min apply(select(subsets G, F -> faceSet#?F), F -> #F));
+    new HashTable from {"e" => e, "n" => n, "X" => X, "faces" => fs, "birth" => birth}
+    )
+
+specializationDifferentials = (fam, D, B) -> (
+    e := fam#"e";
+    n := fam#"n";
+    X := fam#"X";
+    R := ring X;
+    rel := select(fam#"faces", G -> member(fam#"birth"#G, B));
+    relSet := set rel;
+    basisOf := q -> (
+        mons := flatten apply(rel, F -> if #F == 0 then (if D - q == 0 then {toList(n:0)} else {}) else apply(positiveCompositions(D - q, #F), c -> (
+            a := new MutableList from n:0;
+            scan(#F, i -> a#(F#i) = c#i);
+            toList a)));
+        if #mons == 0 then {} else flatten apply(subsets(e, q), I -> apply(mons, a -> (a, I))));
+    bases := apply(D + 1, basisOf);
+    mats := apply(D, p -> (
+        src := bases#(p + 1);
+        dst := bases#p;
+        idx := new HashTable from apply(#dst, k -> dst#k => k);
+        M := mutableMatrix(R, #dst, #src);
+        scan(#src, col -> (
+            (a, I) := src#col;
+            scan(#I, pos -> (
+                sgn := if odd pos then -1 else 1;
+                J := drop(I, {pos, pos});
+                i := I#pos;
+                scan(n, v -> (
+                    c := X_(i, v);
+                    if c != 0 then (
+                        b := replace(v, a#v + 1, a);
+                        if relSet#?(select(n, w -> b#w > 0)) then (
+                            r := idx#(b, J);
+                            M_(r, col) = M_(r, col) + sgn * c))))))));
+        matrix M));
+    (apply(bases, b -> #b), mats)
+    )
+
+latticeSpecialization = (fam, x, R) -> (
+    e := fam#"e";
+    phi := map(QQ, R, matrix{x});
+    Xp := phi fam#"X";
+    maximal := select(fam#"faces", F -> #F > 0 and not any(fam#"faces", G -> #G > #F and isSubset(F, G)));
+    scan(maximal, F -> if rank Xp_F != #F then gkzInvalid("the columns of face " | toString F | " are dependent at the point"));
+    vals := sort unique values fam#"birth";
+    birthsIn := (s, t) -> select(vals, b -> s < b and b <= t);
+    cache := new MutableHashTable;
+    dataOf := (D, B) -> (
+        if not cache#?(D, B) then (
+            (dims, mats) := specializationDifferentials(fam, D, B);
+            gen := apply(mats, M -> if numRows M == 0 or numColumns M == 0 then 0 else rank M);
+            pt := apply(mats, M -> if numRows M == 0 or numColumns M == 0 then 0 else rank phi M);
+            cache#(D, B) = (dims, gen, pt));
+        cache#(D, B));
+    nu := (p, s, t, D) -> (
+        if p < 0 or p >= D or D > e or s >= t then return 0;
+        B := birthsIn(s, t);
+        if #B == 0 then return 0;
+        (dims, gen, pt) := dataOf(D, B);
+        v := gen#p - pt#p;
+        if v < 0 then error "GKZSeries: internal check failed: a rank at the point exceeds the generic rank";
+        v);
+    hOf := (r, D, which) -> (
+        if r >= e then return 0;
+        B := birthsIn(max(r, -1), e);
+        if #B == 0 then return 0;
+        (dims, gen, pt) := dataOf(D, B);
+        if D == 0 then dims#0 else dims#0 - (if which == 0 then gen#0 else pt#0));
+    profileOf := which -> (
+        P := new MutableList from (e + 1):0;
+        scan(e + 1, D -> scan(D + 1, r -> P#(D - r) = P#(D - r) + hOf(r - 1, D, which) - hOf(r, D, which)));
+        toList P);
+    nonzeroTable := (ranges, f) -> new HashTable from select(apply(ranges, k -> k => f k), kv -> kv#1 != 0);
+    nus := nonzeroTable(toList flatten flatten flatten apply(e, p -> apply(toList(-1 .. e), s -> apply(toList(s + 1 .. e), t -> apply(toList(p + 1 .. e), D -> (p, s, t, D))))), k -> nu k);
+    dh := (r, D) -> if r >= e then 0 else nu(0, max(r, -1), e, D);
+    quotient := nonzeroTable(toList flatten apply(toList(-1 .. e), r -> apply(e + 1, D -> (r, D))), k -> dh k);
+    dC := apply(e + 1, q -> sum(e + 1, D -> dh(D - q - 1, D)));
+    dP := new MutableList from (e + 1):0;
+    scan(toList(1 .. e), D -> (
+        dP#D = dP#D + nu(0, -1, e, D);
+        scan(D, r -> (
+            v := nu(0, r, e, D);
+            dP#(D - r - 1) = dP#(D - r - 1) + v;
+            dP#(D - r) = dP#(D - r) - v))));
+    dP = toList dP;
+    if any(dC, v -> v < 0) then error "GKZSeries: internal check failed: a change of a cumulative dimension is negative";
+    if dP != apply(e + 1, q -> if q == 0 then dC#0 else dC#q - dC#(q - 1)) then
+        error "GKZSeries: internal check failed: the change of P differs from (1-t) times the changes of the cumulative dimensions";
+    gp := profileOf 0;
+    pp := profileOf 1;
+    if dP != pp - gp then error "GKZSeries: internal check failed: the change of P differs from the difference of the profiles";
+    dc := (p, s, t, D) -> if p < 0 then 0 else nu(p, s, t, D) + nu(p - 1, s, t, D);
+    keys4 := toList flatten flatten flatten apply(e + 1, p -> apply(toList(-1 .. e), s -> apply(toList(s .. e), t -> apply(toList(p .. e), D -> (p, s, t, D)))));
+    rho := (p, s, t, D) -> nu(p, -1, t, D) + nu(p - 1, -1, s, D) - nu(p, s, t, D);
+    rec := new MutableHashTable;
+    recOf := (p, s, t, D) -> if p < 0 then 0 else (
+        if not rec#?(p, s, t, D) then rec#(p, s, t, D) = dc(p, -1, t, D) + dc(p - 1, -1, s, D) - dc(p, s, t, D) - recOf(p - 1, s, t, D);
+        rec#(p, s, t, D));
+    scan(keys4, k -> if rho k != recOf k then error "GKZSeries: internal check failed: the change of an image rank differs from the recursion of Theorem 5.4 (2)");
+    keysN := toList flatten flatten flatten apply(e, p -> apply(e + 1, a -> apply(toList(a + 1 .. e), b -> apply(toList(p + 1 .. e), D -> (p, a, b, D)))));
+    new HashTable from {
+        "e" => e,
+        "nu" => nus,
+        "quotientChanges" => quotient,
+        "cumulativeChange" => dC,
+        "profileChange" => dP,
+        "genericProfile" => gp,
+        "pointProfile" => pp,
+        "intervalHomologyChanges" => nonzeroTable(keys4, k -> dc k),
+        "imageRankChanges" => nonzeroTable(keys4, k -> rho k),
+        "differentialRankChanges" => nonzeroTable(keysN, k -> (
+            (p, a, b, D) := k;
+            nu(p, a, b, D) - nu(p, a - 1, b, D) - nu(p, a, b - 1, D) + nu(p, a - 1, b - 1, D)))}
+    )
+
+specializationChanges = {NVariables => null} >> opts -> (lattices, point) -> (
+    m := opts.NVariables;
+    if m === null or not instance(m, ZZ) or m < 1 then gkzInvalid "NVariables must be a positive integer";
+    u := getSymbol "u";
+    R := QQ(monoid[u_1..u_m]);
+    if not (instance(lattices, List) or instance(lattices, Sequence)) or #lattices == 0 then gkzInvalid "there are no lattices";
+    fams := apply(toList lattices, L -> specializationFamily(L, R, m));
+    if not (instance(point, List) or instance(point, Sequence)) then gkzInvalid "the point must be a list";
+    x := apply(toList point, parseRational);
+    if #x != m then gkzInvalid("the point has " | toString(#x) | " coordinates instead of " | toString m);
+    parts := apply(fams, F -> latticeSpecialization(F, x, R));
+    emax := max apply(parts, P -> P#"e");
+    pad := v -> v | toList((emax + 1 - #v):0);
+    new HashTable from {
+        "point" => x,
+        "lattices" => parts,
+        "cumulativeChange" => sum apply(parts, P -> apply(emax + 1, q -> (P#"cumulativeChange")#(min(q, P#"e")))),
+        "profileChange" => sum apply(parts, P -> pad P#"profileChange"),
+        "genericProfile" => sum apply(parts, P -> pad P#"genericProfile"),
+        "pointProfile" => sum apply(parts, P -> pad P#"pointProfile")}
     )
 
 jumpIdeals = method()
@@ -2741,6 +3256,417 @@ jumpIdeals GKZSystem := G -> (
         };
     G#"cache"#"jumpIdeals" = result;
     result
+    )
+
+saitoFace = (G, sigma) -> (
+    n := numColumns G#"matrix";
+    if not instance(sigma, List) or any(sigma, j -> not instance(j, ZZ)) then gkzInvalid "the face must be a list of column indices";
+    if any(sigma, j -> j < 0 or j >= n) then gkzInvalid("a column index of the face is outside 0.." | toString(n - 1));
+    if any(toList(0 .. #sigma - 2), i -> sigma#i >= sigma#(i + 1)) then gkzInvalid "the face must be strictly increasing";
+    if not any(G#"facets", F -> isSubset(sigma, F)) then
+        gkzInvalid(toString sigma | " is not a face of the regular triangulation; for a repeated vertex, use the index of least weight");
+    sigma
+    )
+
+saitoCoordinates = (M, x) -> (
+    if numColumns M == 0 then return (if all(x, t -> t == 0) then {} else null);
+    v := transpose matrix{apply(x, t -> t_QQ)};
+    y := inverse(transpose M * M) * transpose M * v;
+    if M * y != v then null else flatten entries y
+    )
+
+saitoHermite = (generators, k) -> (
+    rows := generators;
+    apply(k, i -> (
+        active := select(rows, r -> r#i != 0);
+        rows = select(rows, r -> r#i == 0);
+        while #active > 1 do (
+            m := min apply(active, r -> abs(r#i));
+            q := position(active, r -> abs(r#i) == m);
+            p := active#q;
+            reduced := apply(drop(active, {q, q}), r -> (c := r#i // p#i; apply(r, p, (a, b) -> a - c * b)));
+            rows = rows | select(reduced, r -> r#i == 0);
+            active = {p} | select(reduced, r -> r#i != 0));
+        if #active == 0 then error "GKZSeries internal error: the lattice of a simplex does not have full rank";
+        h := active#0;
+        if h#i < 0 then apply(h, a -> -a) else h))
+    )
+
+saitoSimplex = (G, sigma) -> (
+    A := sub(G#"matrix", QQ);
+    n := numColumns A;
+    w := G#"weight";
+    As := A_sigma;
+    columns := {};
+    vertices := {};
+    shifts := {};
+    scan(n, j -> (
+        b := saitoCoordinates(As, flatten entries A_{j});
+        if b === null or any(b, t -> t < 0) then return;
+        if sum b != 1 then error "GKZSeries internal error: the coordinates of a column on a simplex do not sum to one";
+        columns = append(columns, j);
+        if any(sigma, i -> A_{i} == A_{j}) then vertices = append(vertices, j);
+        if not member(j, sigma) then shifts = append(shifts, b)));
+    if not isSubset(sigma, columns) then error "GKZSeries internal error: a vertex of a simplex is not on the simplex";
+    scan(sigma, j -> scan(n, k -> if k != j and A_{k} == A_{j} and not (w#j < w#k) then
+        error "GKZSeries internal error: a face of the triangulation contains a repeated vertex of larger weight"));
+    D := 1;
+    scan(flatten shifts, t -> D = lcm(D, denominator t));
+    k := #sigma;
+    generators := apply(k, i -> apply(k, l -> if l == i then D else 0)) | apply(shifts, b -> apply(b, t -> lift(D * t, ZZ)));
+    {columns, vertices, D, saitoHermite(generators, k)}
+    )
+
+saitoMu = (data, y) -> (
+    D := data#2;
+    v := apply(y, t -> D * t_QQ);
+    scan(data#3, h -> (
+        i := position(h, a -> a != 0);
+        c := floor(v#i / h#i);
+        v = apply(v, h, (a, b) -> a - c * b)));
+    apply(v, t -> t / D)
+    )
+
+saitoPairs = G -> (
+    if G#"cache"#?"saitoPairs" then return G#"cache"#"saitoPairs";
+    n := numColumns G#"matrix";
+    simplices := new MutableHashTable;
+    found := new MutableHashTable;
+    total := 0;
+    scan(G#"lattices", L -> (
+        U := L#"U";
+        good := L#"goodFaces";
+        scan(good, F -> (
+            sigma := sort(F | U);
+            if not simplices#?sigma then simplices#sigma = saitoSimplex(G, sigma);
+            data := simplices#sigma;
+            mu := saitoMu(data, apply(sigma, j -> if member(j, U) then L#"lambda"#j else 0_QQ));
+            if saitoMu(data, apply(sigma, j -> if member(j, U) then L#"label"#j else 0_QQ)) != mu then
+                error "GKZSeries internal error: the class of A_U c depends on the lift c";
+            proper := any(subsets F, H -> #H < #F and member(H, good));
+            if not proper then total = total + 1;
+            key := (sigma, mu);
+            entry := new HashTable from {"label" => L#"label", "U" => U, "face" => F, "minimal" => not proper};
+            found#key = (if found#?key then found#key else {}) | {entry}))));
+    if total != logarithmFreeDimension G then
+        error "GKZSeries internal error: the classes not coming from proper faces do not count the logarithm-free solutions";
+    order := apply(sort apply(keys found, k -> {#(k#0), faceKey(k#0, n), k#1, k}), last);
+    result := apply(order, k -> (
+        data := simplices#(k#0);
+        new HashTable from {"sigma" => k#0, "columns" => data#0, "vertices" => data#1, "mu" => k#1,
+            "classes" => apply(sort apply(found#k, c -> {c#"label", c}), last)}));
+    G#"cache"#"saitoPairs" = result;
+    result
+    )
+
+saitoExponentClasses = method()
+saitoExponentClasses GKZSystem := G -> saitoPairs G
+saitoExponentClasses(GKZSystem, List, List) := (G, sigma, x) -> (
+    s := saitoFace(G, sigma);
+    Aq := G#"inputMatrix";
+    xs := apply(x, parseRational);
+    if #xs != numRows Aq then gkzInvalid("x has length " | toString(#xs) | " but A has " | toString(numRows Aq) | " rows");
+    y := saitoCoordinates(Aq_s, xs);
+    if y === null then gkzInvalid("x is not in the span of the columns of the face " | toString s);
+    data := saitoSimplex(G, s);
+    mu := saitoMu(data, y);
+    hit := select(saitoPairs G, p -> p#"sigma" == s and p#"mu" == mu);
+    if #hit > 0 then hit#0 else
+        new HashTable from {"sigma" => s, "columns" => data#0, "vertices" => data#1, "mu" => mu, "classes" => {}}
+    )
+
+HigherSolution = new Type of HashTable
+
+localLimit = 200000
+
+localOrder = k -> (
+    if not instance(k, ZZ) then gkzInvalid "the order k must be an integer";
+    if k < 1 then gkzInvalid "the order k must be at least 1";
+    if k > localLimit then error("GKZSeries: resource limit: the order k = " | toString k | " exceeds " | toString localLimit);
+    k)
+
+localCountCheck = (n, D) -> (
+    c := if n == 0 then (if D == 0 then 1 else 0) else binomial(n + D - 1, D);
+    if c > localLimit then error("GKZSeries: resource limit: degree " | toString D | " has " | toString c | " monomials in " | toString n | " variables (limit " | toString localLimit | ")"))
+
+localRings = G -> (
+    if G#"cache"#?"localRings" then return G#"cache"#"localRings";
+    AQ := sub(G#"matrix", QQ);
+    d := numRows AQ;
+    n := numColumns AQ;
+    s := getSymbol "s";
+    y := getSymbol "y";
+    R := QQ(monoid[s_0..s_(n - 1)]);
+    B := QQ(monoid[y_0..y_(d - 1), MonomialOrder => GRevLex]);
+    forms := apply(d, i -> sum(n, j -> AQ_(i, j) * R_j));
+    G#"cache"#"localRings" = (R, B, map(R, B, forms), ideal(forms | {0_R}));
+    G#"cache"#"localRings"
+    )
+
+higherLow = (L, k) -> k + (if #(L#"goodFaces") == 0 then L#"module"#"e" else min apply(L#"goodFaces", F -> #F))
+
+localQuotientData = (G, k) -> (
+    key := ("localQuotient", k);
+    if G#"cache"#?key then return G#"cache"#key;
+    (R, B, f, aform) := localRings G;
+    n := numgens R;
+    degreesOf := apply(G#"lattices", L -> (
+        top := L#"module"#"e" + k - 1;
+        localCountCheck(n, top);
+        P := pushForward(f, latticeModuleOverS(G, L, R));
+        firstPower := higherLow(L, k);
+        low := apply(firstPower, D -> hilbertFunction(D, P));
+        if top < firstPower then low else (
+            Qk := P / ((ideal vars B)^k * P);
+            if hilbertFunction(top + 1, Qk) != 0 then error "GKZSeries: internal check failed: the local quotient does not vanish in degree e + k";
+            low | apply(toList(firstPower .. top), D -> hilbertFunction(D, Qk)))));
+    lat := apply(degreesOf, sum);
+    result := new HashTable from {"k" => k, "dimension" => sum(lat, x -> x), "latticeDimensions" => lat, "degreeDimensions" => degreesOf};
+    G#"cache"#key = result;
+    result
+    )
+
+localQuotient = method()
+localQuotient(GKZSystem, Thing) := (G, k) -> localQuotientData(G, localOrder k)
+
+higherIdeals = (G, L, R, aform, k) -> (
+    x := gens R;
+    good := L#"goodFaces";
+    lower := set flatten apply(good, F -> subsets F);
+    V := L#"V";
+    nonfaces := unique flatten apply(toList lower, F -> apply(select(V, v -> not member(v, F)), v -> sort append(F, v)));
+    minimalNonfaces := select(nonfaces, F -> not lower#?F and all(F, v -> lower#?(delete(v, F))));
+    mono := F -> product(F, v -> x#v);
+    IK := ideal(apply(minimalNonfaces, mono) | {0_R});
+    minimalGood := select(good, F -> not any(good, H -> H != F and isSubset(H, F)));
+    J := ideal(apply(minimalGood, mono) | {0_R});
+    (J, IK, aform^k * J + IK)
+    )
+
+higherMonomials = (L, R, D) -> (
+    U := L#"U";
+    V := L#"V";
+    N := L#"module";
+    pos := new HashTable from apply(#V, p -> V#p => p);
+    goodSet := set L#"goodFaces";
+    mons := select(apply(flatten entries basis(D, R), m -> first exponents m), ex -> goodSet#?(select(V, v -> ex#v > 0)));
+    if #mons == 0 then return {};
+    keyOf := ex -> {sum(U, u -> ex#u), N#"birth"#(apply(select(V, v -> ex#v > 0), v -> pos#v))} | apply(V, v -> ex#v) | apply(U, u -> ex#u);
+    flat := apply(mons, keyOf);
+    lo := min flatten flat;
+    base := max flatten flat - lo + 1;
+    codeOf := kk -> (c := 0; scan(kk, x -> c = c * base + (x - lo)); c);
+    tab := new HashTable from apply(#mons, i -> codeOf(flat#i) => mons#i);
+    apply(sort keys tab, c -> tab#c)
+    )
+
+higherDenseLimit = 10^7
+
+higherDenseCheck = (G, k) -> (
+    n := numColumns G#"matrix";
+    scan(G#"lattices", L -> (
+        top := L#"module"#"e" + k - 1;
+        localCountCheck(n, top);
+        u := #(L#"U");
+        facesBySize := tally apply(L#"goodFaces", F -> #F);
+        scan(toList(higherLow(L, k) .. top), D -> (
+            m := sum(keys facesBySize, r -> if r > D or u+r == 0 then 0 else facesBySize#r * binomial(D+u-1, D-r));
+            t := binomial(n + D - 1, D);
+            c := 6 * m * t + m^2 + t;
+            if c > higherDenseLimit then error("GKZSeries: resource limit: degree " | toString D | " of Q_" | toString k | " needs dense matrices with " | toString c | " entries (limit " | toString higherDenseLimit | ")")))))
+    )
+
+higherDirect = mons -> new HashTable from {"monomials" => mons, "chosen" => mons, "functionals" => apply(mons, ex -> new HashTable from {ex => 1_QQ})}
+
+higherDegree = (G, L, R, J, IK, QI, D) -> (
+    n := numgens R;
+    mons := higherMonomials(L, R, D);
+    std := flatten entries lift(basis(D, R / QI), R);
+    nf := ex -> (g := (product(n, j -> R_j^(ex#j))) % QI; apply(std, s0 -> coefficient(s0, g)));
+    vecs := {};
+    chosen := {};
+    allVecs := apply(mons, nf);
+    scan(#mons, i -> (
+        v := allVecs#i;
+        if #std > 0 and rank matrix(QQ, append(vecs, v)) > #vecs then (
+            vecs = append(vecs, v);
+            chosen = append(chosen, mons#i))));
+    expected := hilbertFunction(D, R / QI) - hilbertFunction(D, R / (J + IK));
+    if #chosen != expected then error "GKZSeries: internal check failed: the chosen monomials do not form a basis of the local quotient";
+    functionals := if #chosen == 0 then {} else (
+        C := transpose matrix(QQ, vecs);
+        X0 := transpose matrix(QQ, allVecs);
+        Xs := solve(C, X0);
+        if C * Xs != X0 then error "GKZSeries: internal check failed: a monomial is outside the span of the chosen basis";
+        apply(#chosen, t -> new HashTable from select(apply(#mons, i -> mons#i => Xs_(t, i)), p -> p#1 != 0)));
+    new HashTable from {"monomials" => mons, "chosen" => chosen, "functionals" => functionals}
+    )
+
+higherData = (G, k) -> (
+    key := ("higherSolutions", k);
+    if G#"cache"#?key then return G#"cache"#key;
+    higherDenseCheck(G, k);
+    Q := localQuotientData(G, k);
+    (R, B, f, aform) := localRings G;
+    SD := seriesData G;
+    result := apply(#(G#"lattices"), li -> (
+        L := G#"lattices"#li;
+        Ld := SD#li;
+        top := L#"module"#"e" + k - 1;
+        low := higherLow(L, k);
+        degs := if low > top then apply(top + 1, D -> higherDirect higherMonomials(L, R, D)) else (
+            (J, IK, QI) := higherIdeals(G, L, R, aform, k);
+            apply(top + 1, D -> if D < low then higherDirect higherMonomials(L, R, D) else higherDegree(G, L, R, J, IK, QI, D)));
+        if apply(degs, x -> #(x#"chosen")) != Q#"degreeDimensions"#li then error "GKZSeries: internal check failed: the monomial module and the presentation give different dimensions of the local quotient";
+        pos := new HashTable from apply(#(L#"V"), p -> L#"V"#p => p);
+        minimal := sort select(keys Ld#"omega", F -> L#"module"#"birth"#(apply(F, v -> pos#v)) == #F);
+        {Ld, degs, minimal}));
+    G#"cache"#key = result;
+    result
+    )
+
+higherSolutionBasis = method()
+higherSolutionBasis(GKZSystem, Thing) := (G, k0) -> (
+    k := localOrder k0;
+    flatten apply(higherData(G, k), entry -> (
+        (Ld, degs, minimal) := toSequence entry;
+        flatten apply(#degs, D -> apply(#(degs#D#"chosen"), t -> new HigherSolution from {
+            "system" => G, "data" => Ld, "lattice" => Ld#"lattice", "k" => k, "degree" => D,
+            "monomial" => degs#D#"chosen"#t, "index" => t, "functional" => degs#D#"functionals"#t, "minimal" => minimal}))))
+    )
+
+phiSeries = (x, y, top) -> (
+    gap := x - y;
+    if denominator gap != 1 then error "GKZSeries: internal error: the exponents of the normalizing factor are not in one class";
+    if abs gap > 10^7 then error("GKZSeries: resource limit: the normalizing factor has " | toString abs gap | " linear factors (limit 10000000)");
+    lo := if gap >= 0 then y else x;
+    out := new MutableList from prepend(1_QQ, toList(top:0_QQ));
+    scan(lift(abs gap, ZZ), m -> (
+        t := lo + m + 1;
+        if t != 0 then (
+            prev := toList out;
+            if gap >= 0 then scan(top + 1, r -> out#r = t * prev#r + (if r >= 1 then prev#(r - 1) else 0))
+            else scan(top + 1, r -> out#r = sum(r + 1, q -> prev#(r - q) * (-1)^q / t^(q + 1))))));
+    toList out
+    )
+
+boxPoints = rho -> if #rho == 0 then {{}} else flatten apply(rho#0 + 1, a -> apply(boxPoints drop(rho, 1), p -> prepend(a, p)))
+
+higherCoefficient = (S, v) -> (
+    G := S#"system";
+    Ld := S#"data";
+    Y := logRing G;
+    n := #v;
+    I := select(n, j -> denominator v#j == 1 and v#j < 0);
+    if not member(I, Ld#"good") then return 0_Y;
+    deg0 := S#"degree" - #I;
+    if deg0 < 0 then return 0_Y;
+    om := apply(n, j -> phiSeries(Ld#"lambda"#j, v#j, deg0));
+    result := 0_Y;
+    scan(pairs S#"functional", (mu, c) -> (
+        if all(I, i -> mu#i >= 1) then (
+            rho := apply(n, j -> mu#j - (if member(j, I) then 1 else 0));
+            scan(boxPoints rho, u -> (
+                x := c * product(n, j -> om#j#(rho#j - u#j));
+                if x != 0 then result = result + (x / product(u, a -> a!)) * product(n, j -> Y_j^(u#j)))))));
+    result
+    )
+
+seriesCoefficient(HigherSolution, List) := (S, v0) -> (
+    v := apply(v0, parseRational);
+    checkLatticePoint(S, v);
+    higherCoefficient(S, v)
+    )
+
+truncatedSeries(HigherSolution, Thing) := (S, K0) -> (
+    Kb := parseRational K0;
+    if Kb < 0 then gkzInvalid "the weight bound must be nonnegative";
+    Ld := S#"data";
+    G := S#"system";
+    K := kernelLattice G;
+    w := G#"weight";
+    wk := apply(numColumns K, i -> sum(#w, j -> w#j * K_(j, i)));
+    pts := unique flatten apply(keys Ld#"omega", I -> stratumPoints(Ld#"lambda", K, Ld#"V", I, wk, Kb));
+    lam := Ld#"lambda";
+    termsList := select(apply(pts, p -> {weightOf(w, p) - weightOf(w, lam), p, higherCoefficient(S, p)}), t -> t#2 != 0);
+    apply(sort termsList, t -> {t#1, t#2})
+    )
+
+seriesString(HigherSolution, Thing) := (S, K) -> joinSigned apply(truncatedSeries(S, K), t -> termString(t#0, t#1))
+
+eulerDerivative = (A, i, r, Y) -> sum(numColumns A, j -> A_(i, j) * diff(Y_j, r))
+
+checkHigherSolution = method()
+checkHigherSolution(HigherSolution, Thing) := (S, K0) -> (
+    G := S#"system";
+    Ld := S#"data";
+    Y := logRing G;
+    A := sub(G#"matrix", QQ);
+    w := G#"weight";
+    n := numColumns A;
+    d := numRows A;
+    K := parseRational K0;
+    if K < 0 then gkzInvalid "the weight bound must be nonnegative";
+    ts := truncatedSeries(S, max values Ld#"omega" - weightOf(w, Ld#"lambda") + K);
+    if #ts == 0 then return {false, "no term in the truncation"};
+    for t in ts do (
+        level := {{0, t#1}};
+        scan(S#"k", q0 -> level = select(flatten apply(level, p -> apply(toList(p#0 .. d - 1), i -> {i, eulerDerivative(A, i, p#1, Y)})), p -> p#1 != 0));
+        if #level > 0 then return {false, "an Euler operator of order " | toString S#"k" | " does not vanish at " | toString t#0});
+    degs := (higherData(G, S#"k"))#(S#"lattice")#1;
+    lowerSolutions := if S#"degree" == 0 then {} else (
+        low := degs#(S#"degree" - 1);
+        apply(#(low#"chosen"), t -> new HigherSolution from {
+            "system" => G, "data" => Ld, "lattice" => S#"lattice", "k" => S#"k", "degree" => S#"degree" - 1,
+            "monomial" => low#"chosen"#t, "index" => t, "functional" => low#"functionals"#t, "minimal" => S#"minimal"}));
+    fun := S#"functional";
+    for i from 0 to d - 1 do (
+        cs := apply(lowerSolutions, T -> sum(n, j -> (
+            mu := apply(n, q -> T#"monomial"#q + (if q == j then 1 else 0));
+            A_(i, j) * (if fun#?mu then fun#mu else 0))));
+        for t in ts do (
+            lhs := eulerDerivative(A, i, t#1, Y);
+            rhs := sum(#lowerSolutions, l -> cs#l * higherCoefficient(lowerSolutions#l, t#0)) + 0_Y;
+            if lhs != rhs then return {false, "the Euler operator of row " | toString i | " does not act as b_" | toString i | " on Q_k at " | toString t#0}));
+    binomials := flatten entries gens gb G#"toricIdeal";
+    prs := apply(binomials, g -> apply(terms g, tt -> first exponents leadMonomial tt));
+    lam := Ld#"lambda";
+    coefficientAt := v -> (
+        dv := apply(n, j -> v#j - lam#j);
+        if any(dv, x -> denominator x != 1) or any(d, i -> sum(n, j -> A_(i, j) * dv#j) != 0) then 0_Y else higherCoefficient(S, v));
+    for t in ts do for pr in prs do (
+        up := pr#0;
+        um := pr#1;
+        for sh in {up, um} do (
+            z := apply(n, j -> t#0#j - sh#j);
+            lhs := applyFalling(coefficientAt apply(n, j -> z#j + up#j), z, up, Y);
+            rhs := applyFalling(coefficientAt apply(n, j -> z#j + um#j), z, um, Y);
+            if lhs != rhs then return {false, "toric equation at " | toString z}));
+    {true, #ts}
+    )
+
+evaluationRank = (rows, points) -> (
+    if #rows == 0 then return 0;
+    vals := apply(rows, S -> apply(points, v -> listForm higherCoefficient(S, v)));
+    ks := unique flatten apply(vals, vs -> flatten apply(#vs, p -> apply(vs#p, tm -> {p, tm#0})));
+    if #ks == 0 then return 0;
+    M := matrix(QQ, apply(vals, vs -> apply(ks, kk -> (
+        hit := select(vs#(kk#0), tm -> tm#0 == kk#1);
+        if #hit == 0 then 0_QQ else promote(hit#0#1, QQ)))));
+    rank M
+    )
+
+checkHigherIndependence = method()
+checkHigherIndependence(GKZSystem, Thing) := (G, k0) -> (
+    k := localOrder k0;
+    basis0 := higherSolutionBasis(G, k);
+    previous := if k >= 2 then higherSolutionBasis(G, k - 1) else {};
+    all(higherData(G, k), entry -> (
+        (Ld, degs, minimal) := toSequence entry;
+        points := apply(minimal, F -> first Ld#"lowest"#F);
+        rows := select(basis0, S -> S#"lattice" == Ld#"lattice");
+        r := evaluationRank(rows, points);
+        r == #rows and (k == 1 or evaluationRank(rows | select(previous, S -> S#"lattice" == Ld#"lattice"), points) == r)))
     )
 
 beginDocumentation()
@@ -2820,7 +3746,7 @@ Headline
   the number of parameters of a column variation
 Description
   Text
-    An option of columnJumpIdeals.
+    An option of columnJumpIdeals and specializationChanges.
 ///
 
 doc ///
@@ -2879,14 +3805,24 @@ Description
 
 doc ///
 Key
+  CycleLimit
+Headline
+  the limit on the edges of the cycle graphs
+Description
+  Text
+    An option of intervalHomology and cycleData: the largest number of edges of a cycle graph that the cycles backend accepts (default 500).
+///
+
+doc ///
+Key
   intervalHomology
 Headline
   the dimension c_p(s,t;D) of H_p(Theta; N_t/N_s)_D
 Usage
-  intervalHomology(N, s, t, p, D, Backend => "support")
+  intervalHomology(N, s, t, p, D, Backend => "support", CycleLimit => 500)
 Description
   Text
-    The backends "link" and "cycles" follow [VK] Theorem 3.3, Corollary 3.4 and Proposition 4.4; the cycles backend refuses more than 14 independent cycles.
+    The backends "link" and "cycles" follow [VK] Theorem 3.3, Corollary 3.4 and Proposition 4.4. The cycles backend computes k_z = mu + ell - rank Q without enumerating cycle polynomials; it refuses a cell when a cycle graph has more than CycleLimit edges (see cycleEdgeCount).
 ///
 
 doc ///
@@ -2898,7 +3834,31 @@ Usage
   cycleCount(N, s, t, p, D)
 Description
   Text
-    The cycles backend of intervalHomology refuses a cell when this number exceeds 14.
+    The larger of the numbers for z = D-p and z = D-p-1. It is neither a kernel dimension nor ell - rank Q. With a the sum of the numbers n_v, it is a D binomial(e,D) - binomial(e,D) - a binomial(e,D-1) + 1 for a > 0 and 1 <= D <= e, and 0 otherwise; no graph is built.
+///
+
+doc ///
+Key
+  cycleEdgeCount
+Headline
+  the number of edges of the cycle graphs of the cycles backend
+Usage
+  cycleEdgeCount(N, s, t, p, D)
+Description
+  Text
+    The larger of the numbers for z = D-p and z = D-p-1. The number is a binomial(e,D-1) (e-D+1) for 1 <= D <= e, where a is the sum of the numbers n_v of [VK] Section 4; it is computed without building the graph. The cycles backend of intervalHomology refuses a cell exactly when this number exceeds CycleLimit, before it builds any graph.
+///
+
+doc ///
+Key
+  cycleData
+Headline
+  the cycle graphs, the cut edges, mu, ell, lambda and Q of the cycles backend
+Usage
+  cycleData(N, s, t, p, D, CycleLimit => 500)
+Description
+  Text
+    [VK] Section 4 and Proposition 4.4. A list of hash tables, for z = D-p-1 (when z >= 0) and z = D-p, with 0-based labels and the keys z, D, ZDimension (the dimension of the kernel of the transferred map), n (the pairs {v, n_v} with n_v > 0), frame (rows f_i^*), left (the sets J), right (the triples {v, I, k}), edges ({left, right, i, sign, alpha}), cutEdges (the edges outside the spanning forest), lambda, mu, ell, B (the 2m x ell matrix of the projection, rows xi_j and eta_j), Q (rows B_(2j+1) - lambda_j B_(2j)), rankQ and kernel (mu + ell - rankQ). The value of kernel is checked against the kernel of the joined constraints of the cycles backend, and the numbers of edges and cut edges against the formula of cycleEdgeCount and cycleCount. Before any graph is built, it refuses the cell when for one of the two degrees the number of edges or the number binomial(e,D) of left vertices exceeds CycleLimit. The forest, the bases and the forms are choices of the implementation; ZDimension, n, the numbers of vertices and edges, the number of cut edges and kernel do not depend on them.
 ///
 
 doc ///
@@ -3216,6 +4176,44 @@ Description
 
 doc ///
 Key
+  JointSeriesElement
+Headline
+  the type of elements of the joint series basis
+Description
+  Text
+    A subtype of SeriesBasisElement. Besides the keys of the element of seriesBasis at the same position, it has the keys "weight" (the least weight omega_i of its leading group), "cardinality" (l_i), "leadingLogDegree" (degree minus cardinality) and "combination" (the coefficients on the elements of seriesBasis of the same lattice and degree). The functions on series accept it.
+///
+
+doc ///
+Key
+  jointSeriesBasis
+Headline
+  a series basis adapted to the leading and the full logarithmic degrees
+Usage
+  jointSeriesBasis G
+Description
+  Text
+    [HG] Proposition 3.6 (1) and (2). For every weight omega and integers q, q' >= -1, the elements with no term of weight less than omega, logarithmic degree at most q in the terms of weight omega and full logarithmic degree at most q' form a basis of the subspace of such series. An element of the leading group i in degree D has least weight omega_i, leading logarithmic degree D - l_i and full logarithmic degree D minus its birth.
+  Text
+    In each lattice and degree, the coordinates are those of the chosen monomials of seriesBasis. For each coordinate p, let i be the first group whose span A_i in degree D has a vector with last nonzero coordinate p, and let x_p be the row of pivot p of the reduced echelon form of A_i taken with the last nonzero coordinate as pivot. The elements are the dual functionals of the x_p, in the order of seriesBasis; the change of basis from seriesBasis is upper unitriangular.
+  Text
+    leadingLogarithmicProfile and jointLogarithmicProfile count the elements of this basis; in general they differ from the counts over the elements of seriesBasis.
+///
+
+doc ///
+Key
+  jointBasisChange
+Headline
+  the change of basis from seriesBasis to jointSeriesBasis
+Usage
+  jointBasisChange G
+Description
+  Text
+    The list of {lattice, D, C} for the lattices and degrees with M_D nonzero, where row p of the matrix C gives the element p of jointSeriesBasis G of this lattice and degree as a combination of the elements of seriesBasis G of this lattice and degree.
+///
+
+doc ///
+Key
   seriesCoefficient
 Headline
   the coefficient of an exponent, a polynomial in the logarithms
@@ -3251,6 +4249,9 @@ Headline
   substitution of a truncated series into the equations
 Usage
   checkSeries(S, K)
+Description
+  Text
+    For a JointSeriesElement, the least weight of the terms and the largest logarithmic degrees of the terms of least weight and of all terms are also compared with its keys "weight", "leadingLogDegree" and "logDegree".
 ///
 
 doc ///
@@ -3297,7 +4298,7 @@ Usage
   leadingLogarithmicProfile G
 Description
   Text
-    [HG] Proposition 3.6. The filtration is taken over the keys (weight, cardinality of the negative support) of the fake exponents whose negative support is a good face; the dimensions are differences of Hilbert functions of quotient rings. The strata of the other supports are not computed.
+    [HG] Proposition 3.6. The filtration is taken over the keys (weight, cardinality of the negative support) of the fake exponents whose negative support is a good face; the dimensions are differences of Hilbert functions of quotient rings. The strata of the other supports are not computed. These are the counts over jointSeriesBasis G; the counts over the elements of seriesBasis G can differ.
 ///
 
 doc ///
@@ -3309,7 +4310,7 @@ Usage
   jointLogarithmicProfile G
 Description
   Text
-    Computed from the fake exponents as in leadingLogarithmicProfile.
+    Computed from the fake exponents as in leadingLogarithmicProfile. The entry (l, q) counts the elements of jointSeriesBasis G with leading logarithmic degree l and full logarithmic degree q; the counts over the elements of seriesBasis G can differ.
 ///
 
 doc ///
@@ -3338,6 +4339,18 @@ Description
 
 doc ///
 Key
+  restrictedCoefficientSpace
+Headline
+  the coefficients of the series that vanish on given strata
+Usage
+  restrictedCoefficientSpace(G, v0, family)
+Description
+  Text
+    The coefficients of x^v0 in the series solutions that vanish on the strata of the negative supports in family ([HG] Section 6.2). v0 is a list of rationals with A v0 = beta, and family is a list of strictly increasing lists of column indices, each the negative support of a point of the lattice of v0 and different from the negative support I0 of v0. The result is a hash table: "lattice" is the index of the lattice of v0 in exponentLattices G, or -1 if it is not an exponent lattice; "support" is I0; "family" is the family sorted without repetitions; "dimensions" lists the dimensions in each degree of the logarithms; "basis" is the reduced row echelon basis of the space of polynomials in Y_j = log x_j, and "annihilator" the reduced Groebner basis of the ideal Q = (J + (As)I + sum of s^I) : s^I0, whose Macaulay inverse system under s_j -> d/dY_j is the space. Both are lists of terms {exponent, coefficient} in the degree reverse lexicographic order, with leading coefficient 1, sorted by the leading monomial. The zero space has empty dimensions and basis, and the annihilator {{{0,...,0}, 1}}. A degree with more than 20000 monomials stops with a resource limit.
+///
+
+doc ///
+Key
   unrealizedFakeExponents
 Headline
   the fake exponents that are not actual
@@ -3346,6 +4359,25 @@ Usage
 Description
   Text
     See leadingGroups for the definition. Computed with actualExponents.
+///
+
+doc ///
+Key
+  saitoExponentClasses
+  (saitoExponentClasses, GKZSystem)
+  (saitoExponentClasses, GKZSystem, List, List)
+Headline
+  the exponent classes of Saito for the simplices of the triangulation
+Usage
+  saitoExponentClasses G
+  saitoExponentClasses(G, sigma, x)
+Description
+  Text
+    [HG] Lemma 6.1 and Proposition 6.2. A simplex tau of the regular triangulation, including the empty simplex, is given by the face sigma = sigma(tau) of the triangulation: the indices j such that a_j is a vertex of tau and w_j < w_k for every k != j with a_k = a_j. The lattice ZZA_tau is generated by all the columns on tau, including the columns in the interior of tau or of its faces and the repeated vertices. For mu in E_tau(beta), Xi(tau, mu) is the set of the classes l of exponent lattices with U(l) contained in sigma such that sigma - U(l) is a good face and the class of A_U c in CCA_tau/ZZA_tau is mu for a lift c of l_U. A class comes from no pair with a proper face of tau exactly when sigma - U(l) is a minimal good face, and the number of these classes over all pairs is logarithmFreeDimension G.
+  Text
+    The first form returns the pairs with nonempty Xi(tau, mu), ordered by the size of sigma, then lexicographically by sigma and by mu, as hash tables with the keys sigma, columns (the indices j with a_j on tau), vertices, mu and classes; each class has the keys label, U, face and minimal. The class mu is the lexicographically least vector of [0,1)^sigma whose difference from the coordinates of a lift in the basis of the columns of sigma lies in the inverse image of ZZA_tau. The second form returns the pair of the class of x, a rational vector with one entry for each row of A in the span of the columns of sigma; its classes are empty when no lattice satisfies the conditions. A sigma that is not a face of the triangulation and an x outside the span are invalid inputs.
+  Text
+    These are the sets Exp^flat_w(tau, mu) of [HG] Section 6.1, which impose v_j in NN for every j outside sigma(tau). They agree with the sets Exp_w(tau, mu) of Saito (arXiv:math/0012257) when the columns of A are pairwise distinct.
 ///
 
 doc ///
@@ -3431,6 +4463,64 @@ Description
 
 doc ///
 Key
+  localQuotient
+Headline
+  the dimensions of the local quotient Q_k
+Usage
+  localQuotient(G, k)
+Description
+  Text
+    [HG] Lemma 4.1, Theorem 4.5 (2) and Proposition 4.9. For an integer k >= 1, the dimensions of Q_k = N/n^k N, n = (b - beta), where N is the direct sum over the lattices of QQ[s_U] tensor N_Lambda; by [HG] Proposition 4.9 the key dimension is also the dimension of the space Sol_k of formal series f with I_A f = 0 and (E - beta)^alpha f = 0 for |alpha| = k. The key latticeDimensions gives the part of each lattice and degreeDimensions the dimensions of the degrees D = 0, ..., e + k - 1 of each part. The variables s_U are kept ([HG] Remark 4.11). Inconsistent Euler equations give dimension zero.
+///
+
+doc ///
+Key
+  HigherSolution
+Headline
+  the type of elements of the bases of Sol_k
+Description
+  Text
+    Keys: lattice, k, degree, monomial (the chosen monomial s^mu) and index (within the degree). seriesCoefficient, truncatedSeries and seriesString apply to these elements.
+///
+
+doc ///
+Key
+  higherSolutionBasis
+Headline
+  a basis of the solutions of the Euler conditions of order k
+Usage
+  higherSolutionBasis(G, k)
+Description
+  Text
+    [HG] Proposition 4.9 (2). The series f_a for the dual basis a of a monomial basis of Q_k, ordered by lattice, degree and the order of the chosen monomials; for k = 1 they are the series of seriesBasis G. In the degrees below k plus the least size of a good face (in particular below k, and in every degree when e = 0), every monomial is chosen with the coefficient functional and no Groebner basis or dense matrix is used there. The function stops with a resource limit before the computation when the dense matrices of another degree D would have more than 10^7 entries (bound 6 m t + m^2 + t for m monomials and t = binomial(n + D - 1, D)).
+///
+
+doc ///
+Key
+  checkHigherSolution
+Headline
+  substitution of an element of higherSolutionBasis into the equations
+Usage
+  checkHigherSolution(S, K)
+Description
+  Text
+    Checks on a truncation that every product of k Euler operators, mixed products included, kills the series, that E_i f_a = f_(b_i a) with b_i - beta_i acting on Q_k by (As)_i, and the toric equations. Returns {true, number of terms} or {false, reason}.
+///
+
+doc ///
+Key
+  checkHigherIndependence
+Headline
+  linear independence and inclusion of the bases of Sol_k
+Usage
+  checkHigherIndependence(G, k)
+Description
+  Text
+    Whether higherSolutionBasis(G, k) is linearly independent and, for k >= 2, contains higherSolutionBasis(G, k - 1) in its span, decided exactly from the coefficients at one lowest point of the stratum of each minimal good face.
+///
+
+doc ///
+Key
   columnJumpIdeals
 Headline
   the jump ideals of a column variation
@@ -3438,7 +4528,7 @@ Usage
   columnJumpIdeals(columns, faces, s, t, p, D, NVariables => m)
 Description
   Text
-    [VK] Theorem 4.5, Corollaries 4.8 and 4.9. Ideals of minors of the Koszul differential over QQ[u]; no radical is taken. The key splitIdeals gives the ideals of maximal minors of the maximal faces of the interval, which suffice for the hypothesis of [VK] by [VK] Remark 3.1.
+    [VK] Theorem 4.5, Corollaries 4.8 and 4.9. The key targetDimension gives the number of rows of the Koszul differential over QQ[u]. Its minors generate the jump ideals without taking radicals. The key splitIdeals gives the ideals of maximal minors of the maximal faces of the interval, which suffice for the hypothesis of [VK] by [VK] Remark 3.1. In one variable, the key orders gives the orders at zero. Terms with the same exponents are added, and terms with a zero sum dropped, before the polynomials are built, so cancelling terms may have exponents of any size; a remaining term of total degree above 2^31 - 1, the range of the engine, is refused as unsupported. A product beyond this range during the computation stops with an error of the engine.
 ///
 
 doc ///
@@ -3452,12 +4542,68 @@ Usage
 
 doc ///
 Key
+  torsionExponents
+Headline
+  positive exponents of the elementary divisors of the torsion of Koszul homology at zero
+Usage
+  torsionExponents J
+Description
+  Text
+    For a one-variable result J of columnJumpIdeals, first check splitting at zero. Take the positive consecutive differences of the orders with a final zero appended. These are the exponents for homological degree p in degree D, in nonincreasing order with repetitions. The global ideals are unchanged. See [VK] Corollary 4.9 (1).
+///
+
+doc ///
+Key
+  liftableDimension
+Headline
+  dimension of the space of functionals that lift modulo a power of u
+Usage
+  liftableDimension(J, m)
+Description
+  Text
+    For p = 0 and a positive integer m, count the entries of torsionExponents J at least m and add targetDimension minus genericRank. This gives the dimension of the image of reduction modulo u on functionals with values in R/(u^m), where R is the formal power series ring over the complex numbers. Both functions reject several parameters and failure of splitting at zero. See [VK] Corollary 4.9 (2).
+///
+
+doc ///
+Key
+  specializationChanges
+Headline
+  the changes of P, C_q, c_p and the spectral sequence at a specialization of the columns
+Usage
+  specializationChanges(lattices, point, NVariables => m)
+Description
+  Text
+    [VK] Theorem 5.1 and Theorem 5.4. The argument lattices is a list of pairs {columns, goodFaces}, with the projected columns as in columnJumpIdeals and the good faces and births fixed; no GKZ system is built from the columns. For every interval (s,t], degree D and homological degree p, the Koszul differential of N_t/N_s is built over QQ[u] on the monomial basis; nu holds the nonzero differences between its generic rank (built-in rank over QQ[u]) and its rank at the point. From them the keys give the changes of h_r(D), C_q, P, c_p, of the ranks of the maps on homology (imageRankChanges) and of the ranks of the differentials of the spectral sequence (differentialRankChanges), with the generic profile and the profile at the point, for each lattice and summed over the lattices. All values are differences from the generic values; the comparison of two points is the difference of the two results. The columns of every good face must be independent at the point. Terms with the same exponents are added, and terms with a zero sum dropped, before the polynomials are built, so cancelling terms may have exponents of any size; a remaining term of total degree above 2^31 - 1, the range of the engine, is refused as unsupported. A product beyond this range during the computation stops with an error of the engine. The time of the generic rank grows with the degrees of the entries.
+///
+
+doc ///
+Key
   [intervalHomology, Backend]
 Headline
   the method for the interval homology
 Description
   Text
     "support" (default), "direct", "link" or "cycles".
+///
+
+doc ///
+Key
+  [intervalHomology, CycleLimit]
+Headline
+  the limit on the edges of the cycle graphs
+Description
+  Text
+    Default 500; a nonnegative integer of any size (0 is valid). Other values are invalid input.
+///
+
+doc ///
+Key
+  [cycleData, CycleLimit]
+Headline
+  the limit on the edges of the cycle graphs
+Description
+  Text
+    Default 500; a nonnegative integer of any size (0 is valid). Other values are invalid input.
 ///
 
 doc ///
@@ -3473,6 +4619,16 @@ Description
 doc ///
 Key
   [columnJumpIdeals, NVariables]
+Headline
+  the number of parameters
+Description
+  Text
+    The entries of the columns are polynomials in this many parameters.
+///
+
+doc ///
+Key
+  [specializationChanges, NVariables]
 Headline
   the number of parameters
 Description
@@ -3514,6 +4670,16 @@ G = gkzSystem({{1,1,1},{0,0,1}}, {"1/2","1/3"}, {"1","0","0"})
 assert(gkzRank G == 1)
 assert(triangulation G == {{1,2}})
 assert(fakeExponents G == {{0_QQ, 1/6, 1/3}})
+///
+
+TEST ///
+G = gkzSystem({{1,1}}, {"1/2"}, {"1","2"})
+P = saitoExponentClasses G
+assert(#P == 1)
+assert((P#0)#"sigma" == {0})
+assert((P#0)#"columns" == {0,1})
+assert((P#0)#"mu" == {1/2})
+assert(((P#0)#"classes"#0)#"minimal")
 ///
 
 TEST ///

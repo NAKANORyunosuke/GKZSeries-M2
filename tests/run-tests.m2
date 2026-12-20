@@ -2,6 +2,8 @@ here = toAbsolutePath currentFileDirectory
 needsPackage("GKZSeries", FileName => here | "../GKZSeries.m2")
 load(here | "fixtures-relative-face.m2")
 load(here | "fixtures-column.m2")
+load(here | "fixtures-torsion.m2")
+load(here | "fixtures-specialization.m2")
 
 failures = new MutableList
 checks = 0
@@ -28,6 +30,7 @@ expectError("repeated vertex", () -> relativeFaceModule({{"1", "0"}, {"0", "1"}}
 expectError("not order-convex", () -> relativeFaceModule({{"1", "0", "1"}, {"0", "1", "1"}}, {{}, {0, 1}}))
 expectError("rank", () -> relativeFaceModule({{"1", "0"}, {"2", "0"}}, {{0}}))
 expectError("no nvertices", () -> relativeFaceModule({}, {{}}))
+expect("imageRankDirect one form", imageRankDirect(relativeFaceModule({{"1"}}, {{}, {0}}), 0, 0, 1, 0), 1);
 expect("empty set", solutionDimension relativeFaceModule({}, {}, NVertices => 0), 0)
 expect("empty face", solutionDimension relativeFaceModule({}, {{}}, NVertices => 0), 1)
 
@@ -49,8 +52,8 @@ scan(relativeFaceCases, c -> (
         w := if want#?(s, t, p, D) then want#(s, t, p, D) else 0;
         expect(id | " link " | toString(s, t, p, D), intervalHomology(N, s, t, p, D, Backend => "link"), w);
         expect(id | " direct " | toString(s, t, p, D), intervalHomology(N, s, t, p, D, Backend => "direct"), w);
-        if cycleCount(N, s, t, p, D) <= 14 then expect(id | " cycles " | toString(s, t, p, D), intervalHomology(N, s, t, p, D, Backend => "cycles"), w)
-        else expectError(id | " cycles limit " | toString(s, t, p, D), () -> intervalHomology(N, s, t, p, D, Backend => "cycles")));
+        if cycleEdgeCount(N, s, t, p, D) <= 96 then expect(id | " cycles " | toString(s, t, p, D), intervalHomology(N, s, t, p, D, Backend => "cycles", CycleLimit => 96), w)
+        else expectError(id | " cycles limit " | toString(s, t, p, D), () -> intervalHomology(N, s, t, p, D, Backend => "cycles", CycleLimit => 96)));
     ss := spectralSequenceData(N, Verify => true);
     expect(id | " E1", ss#"E1", toTable(c#"E1", 3));
     expect(id | " d", ss#"differentialRanks", toTable(c#"differential_ranks", 4));
@@ -65,6 +68,96 @@ scan(relativeFaceCases, c -> (
         for p from 0 to C#"top" do expect(id | " support size " | toString(p, D), #(C#"births"#p), sum(select(goodFaces N, F -> #F == D - p), F -> binomial(e - #F, p)));
         for p from 2 to C#"top" do expect(id | " support d^2 " | toString(p, D), (C#"differentials"#(p - 2)) * (C#"differentials"#(p - 1)) == 0, true));
     ))
+
+vkX2 = {{1, 2, 1, 3, 1, 4}, {1, 3, 2, 4, 3, 4}, {1, 3, 4, 3, 4, 2}, {3, 2, 4, 1, 3, 2}}
+vkX3 = apply(vkX2, r -> {r#0, r#1, r#2, r#0 + r#1 + r#2, r#4, r#5})
+expect("VK 6.2 x_3 of X_3", apply(vkX3, r -> r#3), {4, 6, 8, 9})
+vkGood = select(unique flatten apply({{0, 1, 3, 4}, {0, 2, 3, 5}, {1, 2, 3, 5}}, F -> select(subsets F, G -> #G > 1 or (#G == 1 and G#0 >= 3))), G -> #G > 0)
+scan({(vkX2, 0, "X_2"), (vkX3, 1, "X_3")}, x -> (
+    (X, want, name) := x;
+    N := relativeFaceModule(apply(X, r -> apply(r, toString)), vkGood);
+    pre := "VK 6.2 " | name | " ";
+    expect(pre | "cycleCount", cycleCount(N, 0, 1, 0, 3), 21);
+    expect(pre | "cycleEdgeCount", cycleEdgeCount(N, 0, 1, 0, 3), 48);
+    expectError(pre | "limit 47", () -> intervalHomology(N, 0, 1, 0, 3, Backend => "cycles", CycleLimit => 47));
+    expectError(pre | "data limit 47", () -> cycleData(N, 0, 1, 0, 3, CycleLimit => 47));
+    expectError(pre | "negative limit", () -> intervalHomology(N, 0, 1, 0, 3, Backend => "cycles", CycleLimit => -1));
+    scan({"support", "direct", "link", "cycles"}, b -> scan({0, 1}, p -> expect(pre | b | " c_" | toString p, intervalHomology(N, 0, 1, p, 3, Backend => b), want)));
+    expect(pre | "limit 48", intervalHomology(N, 0, 1, 0, 3, Backend => "cycles", CycleLimit => 48), want);
+    d := cycleData(N, 0, 1, 0, 3, CycleLimit => 48);
+    expect(pre | "levels", apply(d, c -> c#"z"), {2, 3});
+    g := d#0;
+    expect(pre | "Z", (g#"D", g#"ZDimension", g#"n"), (3, 3, {{0, 1}, {1, 1}, {2, 1}, {3, 1}}));
+    expect(pre | "graph", (#(g#"left"), #(g#"right"), #(g#"edges"), #(g#"cutEdges")), (4, 24, 48, 21));
+    expect(pre | "nonzero alpha", all(g#"edges", y -> y#4 != 0), true);
+    expect(pre | "mu ell", (g#"mu", g#"ell", numRows g#"B", numColumns g#"B", numRows g#"Q", numColumns g#"Q"), (0, 9, 42, 9, 21, 9));
+    expect(pre | "rank Q", g#"rankQ", 9 - want);
+    expect(pre | "kernel", (g#"kernel", g#"mu" + g#"ell" - g#"rankQ"), (want, want));
+    expect(pre | "rows of Q", all(21, j -> all(9, c -> (g#"Q")_(j, c) == (g#"B")_(2 * j + 1, c) - (g#"lambda")#j * (g#"B")_(2 * j, c))), true);
+    h := d#1;
+    expect(pre | "z = 3", (h#"ZDimension", #(h#"edges"), h#"mu", h#"ell", h#"kernel"), (1, 0, 4, 0, 4))))
+privateCycleGraph = value(GKZSeries#"private dictionary"#"cycleGraph")
+privateTransfer = value(GKZSeries#"private dictionary"#"transferData")
+privateWeight = value(GKZSeries#"private dictionary"#"cycleWeight")
+privateSize = value(GKZSeries#"private dictionary"#"cycleSize")
+enumeratedGraph = (N, s, t, z, D) -> (G := privateCycleGraph(N, privateTransfer(N, s, t), z, D); (#(G#"edges"), #(G#"cuts"), #(G#"lefts"), #(G#"rights")))
+formulaGraph = (N, s, t, z, D) -> privateSize(nforms N, D, privateWeight(N, privateTransfer(N, s, t), z))
+Nvk = relativeFaceModule(apply(vkX2, r -> apply(r, toString)), vkGood)
+expect("VK 6.2 weight z = 2", privateWeight(Nvk, privateTransfer(Nvk, 0, 1), 2), 4)
+expect("VK 6.2 formula z = 2", formulaGraph(Nvk, 0, 1, 2, 3), (48, 21))
+expect("VK 6.2 enumeration z = 2", enumeratedGraph(Nvk, 0, 1, 2, 3), (48, 21, 4, 24))
+expect("VK 6.2 formula z = 3", formulaGraph(Nvk, 0, 1, 3, 3), (0, 0))
+expect("VK 6.2 enumeration z = 3", enumeratedGraph(Nvk, 0, 1, 3, 3), (0, 0, 4, 0))
+expect("empty interval counts", (cycleEdgeCount(Nvk, 1, 1, 0, 3), cycleCount(Nvk, 1, 1, 0, 3)), (0, 0))
+expect("interval without relative faces", (cycleEdgeCount(Nvk, -1, 0, 0, 3), cycleCount(Nvk, -1, 0, 0, 3)), (0, 0))
+expect("D = 0 counts", (cycleEdgeCount(Nvk, -1, 4, 0, 0), cycleCount(Nvk, -1, 4, 0, 0), formulaGraph(Nvk, -1, 4, 0, 0), enumeratedGraph(Nvk, -1, 4, 0, 0)), (0, 0, (0, 0), (0, 0, 1, 0)))
+Ncache = relativeFaceModule(apply(vkX2, r -> apply(r, toString)), vkGood)
+expect("cached count 48", cycleEdgeCount(Ncache, 0, 1, 0, 3), 48)
+expectError("cached limit 47 before", () -> intervalHomology(Ncache, 0, 1, 0, 3, Backend => "cycles", CycleLimit => 47))
+expect("cached limit 48", intervalHomology(Ncache, 0, 1, 0, 3, Backend => "cycles", CycleLimit => 48), 0)
+expectError("cached limit 47 after", () -> intervalHomology(Ncache, 0, 1, 0, 3, Backend => "cycles", CycleLimit => 47))
+expect("cached data 48", #cycleData(Ncache, 0, 1, 0, 3, CycleLimit => 48), 2)
+expectError("cached data 47 after", () -> cycleData(Ncache, 0, 1, 0, 3, CycleLimit => 47))
+identityModule = e -> relativeFaceModule(entries id_(ZZ^e), {{}, {0}})
+scan({(6, 60, 26), (8, 280, 155), (10, 1260, 799), (12, 5544, 3829)}, x -> (
+    (e, nE, b) := x;
+    D := e // 2;
+    Ne := identityModule e;
+    expect("identity e = " | toString e | " counts", (cycleEdgeCount(Ne, -1, e, D - 1, D), cycleCount(Ne, -1, e, D - 1, D)), (nE, b));
+    expect("identity e = " | toString e | " formula", (formulaGraph(Ne, -1, e, 0, D), formulaGraph(Ne, -1, e, 1, D)), ((nE, b), (0, 0)));
+    expect("identity e = " | toString e | " enumeration", take(enumeratedGraph(Ne, -1, e, 0, D), 2), (nE, b))))
+N6 = identityModule 6
+expect("identity e = 6 limit 60", intervalHomology(N6, -1, 6, 2, 3, Backend => "cycles", CycleLimit => 60), 0)
+expectError("identity e = 6 limit 59", () -> intervalHomology(N6, -1, 6, 2, 3, Backend => "cycles", CycleLimit => 59))
+expect("identity e = 6 c_3 limit 60", intervalHomology(N6, -1, 6, 3, 3, Backend => "cycles", CycleLimit => 60), 10)
+expectError("identity e = 6 c_3 limit 59", () -> intervalHomology(N6, -1, 6, 3, 3, Backend => "cycles", CycleLimit => 59))
+expectError("identity e = 6 left vertices 19", () -> cycleData(N6, -1, 6, 1, 3, CycleLimit => 19))
+expect("identity e = 6 left vertices 20", apply(cycleData(N6, -1, 6, 1, 3, CycleLimit => 20), c -> (c#"z", #(c#"left"), #(c#"edges"), c#"kernel")), {(1, 20, 0, 0), (2, 20, 0, 0)})
+expect("identity e = 6 a = 0 limit 0", intervalHomology(N6, -1, 6, 1, 3, Backend => "cycles", CycleLimit => 0), 0)
+t30 = cpuTime()
+N30 = identityModule 30
+expect("identity e = 30 edges", cycleEdgeCount(N30, -1, 30, 14, 15), 2326762800)
+expect("identity e = 30 cycles", cycleCount(N30, -1, 30, 14, 15), 2026222606)
+expectError("identity e = 30 limit", () -> intervalHomology(N30, -1, 30, 14, 15, Backend => "cycles", CycleLimit => 2326762799))
+expectError("identity e = 30 data limit", () -> cycleData(N30, -1, 30, 14, 15, CycleLimit => 2326762799))
+expect("identity e = 30 a = 0", intervalHomology(N30, -1, 30, 13, 15, Backend => "cycles", CycleLimit => 0), 0)
+expect("identity e = 30 without the graph", cpuTime() - t30 < 60, true)
+Nsmall = relativeFaceModule({{"1", "0"}, {"0", "1"}}, {{0}, {1}, {0, 1}})
+expect("cycleData D > e", cycleData(Nsmall, -1, 2, 0, 3), {})
+dsmall = cycleData(Nsmall, -1, 2, 0, 0)
+expect("cycleData D = 0", (#dsmall, (dsmall#0)#"z", (dsmall#0)#"mu" == (dsmall#0)#"ZDimension", (dsmall#0)#"kernel" == (dsmall#0)#"ZDimension", (dsmall#0)#"ell", (dsmall#0)#"edges"), (1, 0, true, true, 0, {}))
+limitModule = relativeFaceModule({{1,0},{0,1}}, {{},{0},{1}})
+expect("limit module edges", cycleEdgeCount(limitModule, -1, 2, 0, 1), 4)
+scan({0, 3}, L -> (
+    expectError("cycle limit " | toString L, () -> cycleData(limitModule, -1, 2, 0, 1, CycleLimit => L));
+    expectError("cycles backend limit " | toString L, () -> intervalHomology(limitModule, -1, 2, 0, 1, Backend => "cycles", CycleLimit => L))))
+scan({4, 2^66}, L -> (
+    expect("cycle limit " | toString L, apply(cycleData(limitModule, -1, 2, 0, 1, CycleLimit => L), x -> x#"z"), {0, 1});
+    expect("cycles backend limit " | toString L, intervalHomology(limitModule, -1, 2, 0, 1, Backend => "cycles", CycleLimit => L), intervalHomology(limitModule, -1, 2, 0, 1))))
+scan({-1, -2^66, 1.5, 4/1, true, "4"}, L -> (
+    expectError("invalid cycle limit " | toString L, () -> cycleData(limitModule, -1, 2, 0, 1, CycleLimit => L));
+    expectError("invalid cycle limit without a complex " | toString L, () -> cycleData(limitModule, -1, 2, 0, 3, CycleLimit => L));
+    expectError("invalid cycles backend limit " | toString L, () -> intervalHomology(limitModule, -1, 2, 0, 1, Backend => "cycles", CycleLimit => L))))
 
 load(here | "fixtures-gkz.m2")
 
@@ -167,6 +260,14 @@ expect("coarse holonomic rank", gkzRank coarse, gkzRank base)
 expect("coarse euler koszul", eulerKoszulRanks coarse, eulerKoszulRanks base)
 
 load(here | "fixtures-series.m2")
+restrictedKills = X -> (
+    h := X#"annihilator";
+    n := #(first first first h);
+    y := getSymbol "y";
+    T := QQ(monoid[y_0 .. y_(n - 1)]);
+    poly := f -> sum(f, t -> t#1 * product(n, j -> (T_j)^((t#0)#j)));
+    all(h, a -> all(X#"basis", b -> sum(a, t -> t#1 * diff(product(n, j -> (T_j)^((t#0)#j)), poly b)) == 0))
+    )
 qv = v -> apply(v, x -> promote(value x, QQ))
 termSet = f -> set apply(listForm f, t -> {t#0, promote(t#1, QQ)})
 latticeElements = (G, lam) -> select(seriesBasis G, S -> S#"data"#"lambda" == lam)
@@ -201,6 +302,18 @@ scan(seriesCases, c -> (
         S := (latticeElements(G, qv d#"lambda"))#(d#"index");
         expect(id | " display", seriesString(S, value d#"bound"), d#"text")));
     scan(leadingGroups G, g -> expect(id | " coefficient space size", apply(g#"coefficientSpace", x -> #x), g#"dimensions"));
+    if c#?"restricted" then (
+        bases := canonicalBase G;
+        pol := f -> apply(f, t -> {t#0, promote(value t#1, QQ)});
+        scan(c#"restricted", r -> (
+            nm := id | " restricted " | toString(r#"exponent") | " " | toString(r#"family");
+            X := restrictedCoefficientSpace(G, r#"exponent", r#"family");
+            expect(nm | " lattice", if X#"lattice" == -1 then null else bases#(X#"lattice"), if r#"lattice" === null then null else qv r#"lattice");
+            expect(nm | " support", X#"support", r#"support");
+            expect(nm | " dimensions", X#"dimensions", r#"dimensions");
+            expect(nm | " basis", X#"basis", apply(r#"basis", pol));
+            expect(nm | " annihilator", X#"annihilator", apply(r#"annihilator", pol));
+            expect(nm | " ideal action", restrictedKills X, true))));
     expect(id | " checks", all(B, S -> first checkSeries(S, 2)), true);
     expect(id | " independence", checkBasisIndependence G, true)))
 
@@ -223,6 +336,42 @@ scan(gkzCases, c -> if c#"status" == "ok" and c#"consistent" then (
     expect(id | " basis size", #seriesBasis G, gkzRank G);
     expect(id | " independence", checkBasisIndependence G, true);
     expect(id | " series checks", all(seriesBasis G, S -> first checkSeries(S, 1)), true)))
+
+seriesDataPrivate = value(GKZSeries#"private dictionary"#"seriesData")
+restrictedSystems = apply(select(gkzCases, c -> c#"status" == "ok" and c#"consistent"), c -> (c#"A", c#"beta", c#"w")) | apply(seriesCases, c -> (c#"A", c#"beta", c#"w")) | {({{1,1,1,1,1},{0,1,5,10,11}}, {"-1","-2"}, {"10","6","5","8","8"})}
+scan(restrictedSystems, (A, b, w) -> (
+    G := gkzSystem(A, b, w);
+    act := set actualExponents G;
+    scan(seriesDataPrivate G, Ld -> scan(keys Ld#"lowest", I -> (
+        lower := select(keys Ld#"omega", J -> Ld#"omega"#J < Ld#"omega"#I);
+        scan(Ld#"lowest"#I, v -> (
+            X := restrictedCoefficientSpace(G, v, lower);
+            nm := "restricted actual " | toString A | " " | toString b | " " | toString v;
+            expect(nm | " lattice", X#"lattice", Ld#"lattice");
+            expect(nm, #(X#"dimensions") > 0, act#?{Ld#"lattice", v});
+            expect(nm | " ideal action", restrictedKills X, true))))))))
+gaussU = gkzSystem({{1,1,1,1},{0,1,0,1},{0,0,1,1}}, {"0","-1/2","-1/2"}, {"0","1","1","0"})
+lamU = {"1/2","0","0","-1/2"}
+expect("restricted family normalized", (restrictedCoefficientSpace(gaussU, lamU, {{1,2},{1,2}}))#"family", {{1,2}})
+expectError("restricted unrealized good face", () -> restrictedCoefficientSpace(gaussU, lamU, {{1}}))
+expectError("restricted index in U", () -> restrictedCoefficientSpace(gaussU, lamU, {{0}}))
+expectError("restricted own support", () -> restrictedCoefficientSpace(gaussU, lamU, {{}}))
+expectError("restricted not increasing", () -> restrictedCoefficientSpace(gaussU, lamU, {{2,1}}))
+expectError("restricted index too large", () -> restrictedCoefficientSpace(gaussU, lamU, {{4}}))
+expectError("restricted huge index", () -> restrictedCoefficientSpace(gaussU, lamU, {{2^70}}))
+expectError("restricted string index", () -> restrictedCoefficientSpace(gaussU, lamU, {{"1"}}))
+expectError("restricted Euler equations", () -> restrictedCoefficientSpace(gaussU, {"1/2","0","0","1/2"}, {}))
+expectError("restricted length", () -> restrictedCoefficientSpace(gaussU, {"1/2","0","0"}, {}))
+expectError("restricted floating point", () -> restrictedCoefficientSpace(gaussU, {0.5,0,0,-0.5}, {}))
+expectError("restricted outside lattice family", () -> restrictedCoefficientSpace(gaussU, {"5/6","-1/3","-1/3","-1/6"}, {{1}}))
+outsideU = restrictedCoefficientSpace(gaussU, {"5/6","-1/3","-1/3","-1/6"}, {})
+expect("restricted outside lattice", (outsideU#"lattice", outsideU#"dimensions", outsideU#"annihilator"), (-1, {}, {{{{0,0,0,0}, 1_QQ}}}))
+cubicOutside = gkzSystem({{1,1,1,1},{0,1,2,3}}, {"1","2"}, {"3","0","0","3"})
+expectError("restricted outside lattice in U", () -> restrictedCoefficientSpace(cubicOutside, {"-1/3","1","0","1/3"}, {{0}}))
+expectError("restricted outside lattice in U again", () -> restrictedCoefficientSpace(cubicOutside, {"-1/3","1","0","1/3"}, {{3}}))
+gaussZero = gkzSystem({{1,1,1,1},{0,1,0,1},{0,0,1,1}}, {"0","0","0"}, {"1","0","0","0"})
+expectError("restricted unrealized support", () -> restrictedCoefficientSpace(gaussZero, {1,-1,-1,1}, {{0}}))
+expect("restricted zero quotient", (restrictedCoefficientSpace(gaussZero, {1,-1,-1,1}, {{}}))#"dimensions", {})
 
 scan(gkzCases, c -> if c#"status" == "ok" and not c#"consistent" then (
     id := c#"id";
@@ -283,6 +432,13 @@ scan(columnCases, c -> (
     poly := f -> apply(f, tm -> {tm#0, parseRational tm#1});
     iv := c#"interval";
     J := columnJumpIdeals(c#"columns", c#"good_faces", iv#0, iv#1, c#"p", c#"D", NVariables => c#"nvariables");
+    if c#"nvariables" > 1 then (
+        expectError(id | " multivariate torsion", () -> torsionExponents J);
+        expectError(id | " multivariate lift", () -> liftableDimension(J, 1)));
+    if id == "column-audit-shift" then (
+        expect(id | " local unit", torsionExponents J, {});
+        expect(id | " lift", liftableDimension(J, 1), 1);
+        scan({0,-1,1/2,1.0}, m -> expectError(id | " order " | toString m, () -> liftableDimension(J, m))));
     expect(id | " generic rank", J#"genericRank", c#"generic_rank");
     expect(id | " ideals", J#"ideals", apply(c#"ideals", x -> {x#0, apply(x#1, poly)}));
     expect(id | " split", J#"splitIdeals", apply(c#"split_ideals", x -> {x#0, apply(x#1, poly)}));
@@ -291,6 +447,107 @@ scan(columnCases, c -> (
     expectError(id | " degrees", () -> columnJumpIdeals(c#"columns", c#"good_faces", iv#0, iv#1, c#"D", c#"D", NVariables => c#"nvariables"))))
 
 
+scan(torsionCases, c -> (
+    id := c#"id";
+    iv := c#"interval";
+    J := columnJumpIdeals(c#"columns", c#"good_faces", iv#0, iv#1, c#"p", c#"D", NVariables => 1);
+    expect(id | " rows", J#"targetDimension", c#"target_dimension");
+    expect(id | " generic rank", J#"genericRank", c#"generic_rank");
+    a := c#"torsion_exponents";
+    if a === null then (
+        expectError(id | " torsion", () -> torsionExponents J);
+        expectError(id | " rank drop", () -> rankDrop(J, {0})))
+    else (
+        expect(id | " torsion", torsionExponents J, a);
+        expect(id | " rank drop", rankDrop(J, {0}), #a));
+    dims := c#"liftable_dimensions";
+    if dims === null then expectError(id | " lift", () -> liftableDimension(J, 1))
+    else (
+        expect(id | " lifts", apply(#dims, i -> liftableDimension(J, i+1)), dims);
+        expect(id | " high order", liftableDimension(J, 2^80), c#"target_dimension" - c#"generic_rank"));
+    expect(id | " orders", J#"orders", c#"orders")))
+
+scan(specializationCases, c -> (
+    id := c#"id";
+    m := c#"nvariables";
+    lats := c#"lattices";
+    scan(c#"points", x -> (
+        name := id | " " | toString x#"point";
+        S := specializationChanges(lats, x#"point", NVariables => m);
+        expect(name | " point", S#"point", apply(x#"point", parseRational));
+        expect(name | " cumulative", S#"cumulativeChange", x#"cumulative_change");
+        expect(name | " profile change", S#"profileChange", x#"profile_change");
+        expect(name | " generic profile", S#"genericProfile", x#"generic_profile");
+        expect(name | " point profile", S#"pointProfile", x#"point_profile");
+        expect(name | " lattices", #(S#"lattices"), #(x#"lattices"));
+        scan(#(x#"lattices"), k -> (
+            L := (S#"lattices")#k;
+            y := (x#"lattices")#k;
+            expect(name | " e", L#"e", y#"e");
+            expect(name | " nu", L#"nu", toTable(y#"nu", 4));
+            expect(name | " quotient", L#"quotientChanges", toTable(y#"quotient_changes", 2));
+            expect(name | " lattice cumulative", L#"cumulativeChange", y#"cumulative_change");
+            expect(name | " lattice profile", L#"profileChange", y#"profile_change");
+            expect(name | " lattice generic", L#"genericProfile", y#"generic_profile");
+            expect(name | " lattice point", L#"pointProfile", y#"point_profile");
+            expect(name | " homology", L#"intervalHomologyChanges", toTable(y#"interval_homology_changes", 4));
+            expect(name | " images", L#"imageRankChanges", toTable(y#"image_rank_changes", 4));
+            expect(name | " differentials", L#"differentialRankChanges", toTable(y#"differential_rank_changes", 4))))));
+    scan(c#"invalid_points", x -> expectError(id | " invalid " | toString x, () -> specializationChanges(lats, x, NVariables => m)));
+    scan(c#"point_checks", q -> (
+        N := relativeFaceModule(q#"columns", q#"good_faces");
+        expect(id | " point check profile", logarithmicProfile N, q#"profile");
+        scan(q#"interval_homology", v -> expect(id | " point check c " | toString v, intervalHomology(N, v#1, v#2, v#0, v#3), v#4));
+        d := (spectralSequenceData N)#"differentialRanks";
+        scan(q#"differential_ranks", v -> expect(id | " point check d " | toString v, if d#?(toSequence take(v, 4)) then d#(toSequence take(v, 4)) else 0, v#4))))))
+specFaces = {{1},{2},{0,1},{0,2},{1,2},{1,4},{2,4},{0,1,2},{1,2,4}}
+specColumns = {{1,1,2,1,{{{0},2},{{1},1}}},{1,2,1,1,{{{0},2},{{1},-2}}},{2,1,1,1,{{{0},4},{{1},5}}}}
+expect("specialization linear drop", (specializationChanges({{specColumns, specFaces}}, {0}, NVariables => 1))#"profileChange", {0,1,0,0})
+expect("specialization rational point", (specializationChanges({{specColumns, specFaces}}, {1/3}, NVariables => 1))#"profileChange", {0,0,0,0})
+expectError("specialization split", () -> specializationChanges({{specColumns, specFaces}}, {-1/2}, NVariables => 1))
+expectError("specialization float", () -> specializationChanges({{specColumns, specFaces}}, {0.5}, NVariables => 1))
+bigF = {{},{0},{1}}
+bigUnit = m -> {{{toList(m:0), 1_QQ}}}
+scan({1, 2^31, 2^70}, h -> scan({{{{h},1},{{h},-1},{{0},1}}, {{{0},1},{{h},-1},{{h},1}}, {{{h},0},{{0},1}}}, y -> (
+    name := "cancelling exponent " | toString h | " " | toString y;
+    X := {{1,1},{0,y}};
+    S := specializationChanges({{X, bigF}}, {0}, NVariables => 1);
+    expect(name | " profiles", {S#"genericProfile", S#"pointProfile", S#"profileChange"}, {{1,0,0},{1,0,0},{0,0,0}});
+    J := columnJumpIdeals(X, bigF, -1, 1, 0, 1, NVariables => 1);
+    expect(name | " ideals", {J#"genericRank", J#"ideals", J#"orders"}, {2, {{1, bigUnit 1}, {2, bigUnit 1}}, {0,0}});
+    expect(name | " split", J#"splitIdeals", {{{0}, bigUnit 1}, {{1}, bigUnit 1}}))))
+scan({1, 2^31, 2^70}, h -> (
+    y := {{{h,1},1},{{0,0},1},{{h,1},-1}};
+    X := {{1,1},{0,y}};
+    S := specializationChanges({{X, bigF}}, {0,0}, NVariables => 2);
+    expect("cancelling two variables " | toString h, {S#"genericProfile", S#"pointProfile"}, {{1,0,0},{1,0,0}});
+    J := columnJumpIdeals(X, bigF, -1, 1, 0, 1, NVariables => 2);
+    expect("cancelling two variables ideals " | toString h, {J#"genericRank", J#"ideals"}, {2, {{1, bigUnit 2}, {2, bigUnit 2}}})))
+bigS = specializationChanges({{{{1,1},{0,{{{2^16},1}}}}, bigF}}, {0}, NVariables => 1)
+expect("exponent 2^16 profiles", {bigS#"genericProfile", bigS#"pointProfile"}, {{1,0,0},{1,1,0}})
+scan({{{{{2^31},1}}}, {{{{2^31},1},{{0},1}}}, {{{{2^30,2^30},1}}}}, y -> (
+    m := #(y#0#0#0);
+    X := {{1,1},{0,y#0}};
+    expectError("exponent beyond the engine " | toString y, () -> specializationChanges({{X, bigF}}, toList(m:0), NVariables => m));
+    expectError("exponent beyond the engine ideals " | toString y, () -> columnJumpIdeals(X, bigF, -1, 1, 0, 1, NVariables => m))))
+expectError("specialization no variables", () -> specializationChanges({{specColumns, specFaces}}, {}, NVariables => 0))
+expectError("specialization no lattices", () -> specializationChanges({}, {0}, NVariables => 1))
+expectError("specialization no forms", () -> specializationChanges({{{}, {{}}}}, {0}, NVariables => 1))
+expectError("specialization not order-convex", () -> specializationChanges({{specColumns, {{}, {0, 1}}}}, {0}, NVariables => 1))
+specTwo = (select(specializationCases, c -> c#"id" == "specialization-two-lattices"))#0#"lattices"
+specS0 = specializationChanges(specTwo, {0, 0}, NVariables => 2)
+specS1 = specializationChanges(specTwo, {0, 1}, NVariables => 2)
+expect("specialization two points profile", specS0#"pointProfile" - specS1#"pointProfile", {0,1,0,0})
+expect("specialization two points change", specS0#"profileChange" - specS1#"profileChange", {0,1,0,0})
+expect("specialization two points first", specS0#"profileChange", {0,2,0,0})
+expect("specialization two points second", specS1#"profileChange", {0,1,0,0})
+expect("specialization two points second lattice", #(keys ((specS1#"lattices")#1#"nu")), 0)
+expectError("specialization vertex", () -> specializationChanges({{specColumns, {{0, 5}}}}, {0}, NVariables => 1))
+
+
+load(here | "saito-tests.m2")
+load(here | "joint-basis-tests.m2")
+load(here | "local-quotient-tests.m2")
 
 
 scan({
